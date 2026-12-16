@@ -1,0 +1,18 @@
+{
+  "name": "Щитовая 50 Гц",
+  "short_name": "50 Гц",
+  "description": "Вертикальный тактический survival horror в советской подземной щитовой",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "portrait",
+  "background_color": "#070809",
+  "theme_color": "#070809",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

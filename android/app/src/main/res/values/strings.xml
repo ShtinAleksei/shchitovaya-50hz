@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Щитовая 50 Гц</string>
+    <string name="title_activity_main">Щитовая 50 Гц</string>
+    <string name="package_name">ru.uzel7.shchitovaya50hz</string>
+    <string name="custom_url_scheme">ru.uzel7.shchitovaya50hz</string>
+</resources>
