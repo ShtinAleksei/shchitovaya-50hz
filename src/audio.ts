@@ -8,6 +8,7 @@ export class SoundEngine {
   private humGain: GainNode | null = null;
   private ozoneGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private samples = new Map<string, AudioBuffer>();
   private muted = false;
   private masterVolume = 0.8;
   private humVolume = 0.75;
@@ -92,6 +93,48 @@ export class SoundEngine {
     this.ozoneGain = ozoneGain;
 
     this.initialized = true;
+    void this.preloadOptionalSamples();
+  }
+
+  private async preloadOptionalSamples(): Promise<void> {
+    if (!this.ctx) return;
+    const names = [
+      'switch',
+      'fuse_pull',
+      'fuse_insert',
+      'fuse_blow',
+      'discharge',
+      'dynamo',
+      'strike',
+      'knock'
+    ];
+    for (const name of names) {
+      try {
+        const res = await fetch(`./sfx/${name}.ogg`);
+        if (!res.ok) continue;
+        const ct = res.headers.get('content-type') || '';
+        if (ct.includes('text/html')) continue;
+        const arr = await res.arrayBuffer();
+        const decoded = await this.ctx.decodeAudioData(arr);
+        this.samples.set(name, decoded);
+      } catch {
+        // Optional sample missing -> silently use procedural synth fallback
+      }
+    }
+  }
+
+  private playSampleIfLoaded(name: string, gainVal = 0.8, pitchJitter = 0.05): boolean {
+    const buf = this.samples.get(name);
+    if (!buf || !this.ctx || !this.masterGain) return false;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = 1 + (Math.random() * 2 - 1) * pitchJitter;
+    const g = this.ctx.createGain();
+    g.gain.value = gainVal;
+    src.connect(g);
+    g.connect(this.masterGain);
+    src.start();
+    return true;
   }
 
   public setMuted(m: boolean): void {
@@ -173,6 +216,7 @@ export class SoundEngine {
     if (e.dynamoPump) this.playDynamoWhirr();
     if (e.groundDischarge) this.playGroundDischarge();
     if (e.anomalyStrike) this.playAnomalyStrike();
+    if (e.doorKnock) this.playDoorKnock();
     if (e.priorityPing) this.playRelayPing();
     if (e.eventSuccess) this.playEventSuccess();
     if (e.eventFail) this.playEventFail();
@@ -200,6 +244,7 @@ export class SoundEngine {
   }
 
   private playSwitchClick(volume: number): void {
+    if (this.playSampleIfLoaded('switch', 0.75 * volume, 0.06)) return;
     if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
 
@@ -252,6 +297,8 @@ export class SoundEngine {
   }
 
   private playFuseClunk(freq: number): void {
+    const key = freq < 300 ? 'fuse_pull' : 'fuse_insert';
+    if (this.playSampleIfLoaded(key, 0.7, 0.05)) return;
     if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
@@ -269,6 +316,7 @@ export class SoundEngine {
   }
 
   private playFuseBlow(): void {
+    if (this.playSampleIfLoaded('fuse_blow', 0.85, 0.06)) return;
     if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
 
@@ -290,6 +338,7 @@ export class SoundEngine {
   }
 
   private playDynamoWhirr(): void {
+    if (this.playSampleIfLoaded('dynamo', 0.65, 0.05)) return;
     if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
@@ -314,6 +363,7 @@ export class SoundEngine {
   }
 
   private playGroundDischarge(): void {
+    if (this.playSampleIfLoaded('discharge', 0.95, 0.04)) return;
     if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
 
@@ -348,6 +398,7 @@ export class SoundEngine {
   }
 
   private playAnomalyStrike(): void {
+    if (this.playSampleIfLoaded('strike', 0.95, 0.04)) return;
     if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
 
@@ -421,6 +472,27 @@ export class SoundEngine {
     g.connect(this.masterGain);
     osc.start(now);
     osc.stop(now + 0.3);
+  }
+
+  private playDoorKnock(): void {
+    if (this.playSampleIfLoaded('knock', 0.75, 0.05)) return;
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    // Two hollow metallic knocks from the dark corridor
+    [0, 0.34].forEach((offset) => {
+      const t = now + offset;
+      const osc = this.ctx!.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(118, t);
+      osc.frequency.exponentialRampToValueAtTime(48, t + 0.14);
+      const g = this.ctx!.createGain();
+      g.gain.setValueAtTime(0.28, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+      osc.connect(g);
+      g.connect(this.masterGain!);
+      osc.start(t);
+      osc.stop(t + 0.2);
+    });
   }
 
   private playShiftBell(): void {

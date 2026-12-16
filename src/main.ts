@@ -13,6 +13,7 @@ import {
   triggerGroundDischarge
 } from './gameState';
 import { haptic, setHapticsEnabled } from './haptics';
+import { setLanguage } from './i18n';
 import {
   buildLayout,
   LAYOUT,
@@ -25,8 +26,28 @@ import {
 import { getFuseCenters, renderGame, type DragTool, type RenderUIState } from './renderer';
 import { getLatrFactors, loadSettings, saveSettings } from './settings';
 import type { LatrSensitivityLevel } from './types';
+import { applySupplyUpgrade } from './upgrades';
 
 const STORAGE_KEY_NIGHT = 'shchitovaya_50hz_unlocked_night';
+const STORAGE_KEY_ENDLESS_BEST = 'shchitovaya_50hz_endless_best';
+
+function loadEndlessBest(): number {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_ENDLESS_BEST);
+    const n = raw ? parseInt(raw, 10) : 0;
+    return !Number.isNaN(n) && n > 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveEndlessBest(shift: number): void {
+  try {
+    localStorage.setItem(STORAGE_KEY_ENDLESS_BEST, String(shift));
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function loadUnlockedNight(): number {
   try {
@@ -53,6 +74,7 @@ const ctx = canvas.getContext('2d')!;
 const sound = new SoundEngine();
 
 const initialSettings = loadSettings();
+setLanguage(initialSettings.language);
 setHapticsEnabled(initialSettings.hapticsEnabled);
 sound.setVolumes(initialSettings.masterVolume, initialSettings.humVolume);
 
@@ -63,6 +85,7 @@ const ui: RenderUIState = {
   selectedTool: 'none',
   muted: false,
   unlockedNight: loadUnlockedNight(),
+  endlessBest: loadEndlessBest(),
   settings: initialSettings,
   settingsReturnMode: 'menu'
 };
@@ -84,6 +107,7 @@ let dragMoved = false;
 let hapticPulseTimer = 0;
 
 function applyAndPersistSettings(): void {
+  setLanguage(ui.settings.language);
   setHapticsEnabled(ui.settings.hapticsEnabled);
   sound.setVolumes(ui.settings.masterVolume, ui.settings.humVolume);
   saveSettings(ui.settings);
@@ -105,7 +129,31 @@ function updateSliderValue(kind: 'master' | 'hum', vx: number): void {
 }
 
 function startNight(nightNum: number): void {
-  state = createInitialState('playing', nightNum);
+  state = createInitialState('playing', nightNum, 'campaign');
+  ui.dragTool = 'none';
+  ui.selectedTool = 'none';
+  activePointerId = null;
+  pointerMode = 'none';
+  haptic.switchClick();
+}
+
+function startEndlessRun(): void {
+  state = createInitialState('playing', 1, 'endless');
+  ui.dragTool = 'none';
+  ui.selectedTool = 'none';
+  activePointerId = null;
+  pointerMode = 'none';
+  haptic.switchClick();
+}
+
+function advanceEndlessShift(): void {
+  const nextShift = state.night + 1;
+  state = createInitialState('playing', nextShift, 'endless', {
+    integrity: state.integrity,
+    spareFuses: state.spareFuses,
+    endlessMods: state.endlessMods,
+    appliedUpgrades: state.appliedUpgrades
+  });
   ui.dragTool = 'none';
   ui.selectedTool = 'none';
   activePointerId = null;
@@ -198,6 +246,8 @@ function onPointerDown(e: PointerEvent): void {
   if (state.mode === 'menu') {
     if (pointInRect(p.x, p.y, LAYOUT.menuPlayBtn)) {
       startNight(ui.unlockedNight);
+    } else if (pointInRect(p.x, p.y, LAYOUT.menuEndlessBtn)) {
+      startEndlessRun();
     } else if (pointInRect(p.x, p.y, LAYOUT.menuHowToBtn)) {
       state.mode = 'howto';
       haptic.latrTick();
@@ -212,13 +262,27 @@ function onPointerDown(e: PointerEvent): void {
     return;
   }
 
+  // Supply Box upgrade selection (Endless mode)
+  if (state.mode === 'supply_box') {
+    for (let i = 0; i < state.supplyChoices.length; i++) {
+      const card = LAYOUT.supplyCards[i];
+      if (card && pointInRect(p.x, p.y, card)) {
+        applySupplyUpgrade(state, state.supplyChoices[i]);
+        advanceEndlessShift();
+        return;
+      }
+    }
+    return;
+  }
+
   // Pause overlay navigation
   if (state.mode === 'paused') {
     if (pointInRect(p.x, p.y, LAYOUT.pauseResumeBtn)) {
       state.mode = 'playing';
       haptic.switchClick();
     } else if (pointInRect(p.x, p.y, LAYOUT.pauseRestartBtn)) {
-      startNight(state.night);
+      if (state.runMode === 'endless') startEndlessRun();
+      else startNight(state.night);
     } else if (pointInRect(p.x, p.y, LAYOUT.pauseSettingsBtn)) {
       ui.settingsReturnMode = 'paused';
       state.mode = 'settings';
@@ -258,6 +322,12 @@ function onPointerDown(e: PointerEvent): void {
     }
     if (pointInRect(p.x, p.y, LAYOUT.settingShakeBtn)) {
       ui.settings.screenShakeEnabled = !ui.settings.screenShakeEnabled;
+      applyAndPersistSettings();
+      haptic.latrTick();
+      return;
+    }
+    if (pointInRect(p.x, p.y, LAYOUT.settingLangBtn)) {
+      ui.settings.language = ui.settings.language === 'ru' ? 'en' : 'ru';
       applyAndPersistSettings();
       haptic.latrTick();
       return;
@@ -305,6 +375,8 @@ function onPointerDown(e: PointerEvent): void {
       if (state.mode === 'victory') {
         const nextNight = Math.min(NIGHTS.length, state.night + 1);
         startNight(nextNight);
+      } else if (state.runMode === 'endless') {
+        startEndlessRun();
       } else {
         startNight(state.night);
       }
@@ -506,6 +578,22 @@ canvas.addEventListener('pointerup', onPointerUp);
 canvas.addEventListener('pointercancel', onPointerUp);
 window.addEventListener('resize', resizeCanvas);
 window.visualViewport?.addEventListener('resize', resizeCanvas);
+window.addEventListener('androidBack', () => {
+  if (state.mode === 'playing') {
+    state.mode = 'paused';
+    ui.dragTool = 'none';
+    haptic.latrTick();
+  } else if (state.mode === 'paused') {
+    state.mode = 'playing';
+    haptic.latrTick();
+  } else if (state.mode === 'settings') {
+    state.mode = ui.settingsReturnMode;
+    haptic.latrTick();
+  } else if (state.mode === 'howto' || state.mode === 'dev_select') {
+    state.mode = 'menu';
+    haptic.latrTick();
+  }
+});
 resizeCanvas();
 
 let lastTime = performance.now();
@@ -517,9 +605,14 @@ function loop(now: number): void {
   stepGame(state, dt, fuseCenters);
   sound.update(state, dt);
 
-  if (state.events.victory && state.night >= ui.unlockedNight && state.night < NIGHTS.length) {
-    ui.unlockedNight = state.night + 1;
-    saveUnlockedNight(ui.unlockedNight);
+  if (state.events.victory) {
+    if (state.runMode === 'campaign' && state.night >= ui.unlockedNight && state.night < NIGHTS.length) {
+      ui.unlockedNight = state.night + 1;
+      saveUnlockedNight(ui.unlockedNight);
+    } else if (state.runMode === 'endless' && state.night > ui.endlessBest) {
+      ui.endlessBest = state.night;
+      saveEndlessBest(ui.endlessBest);
+    }
   }
 
   if (state.events.fuseBlow) haptic.fuseBlow();

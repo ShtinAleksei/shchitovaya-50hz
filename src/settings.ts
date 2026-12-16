@@ -1,3 +1,4 @@
+import { detectDefaultLanguage } from './i18n';
 import type { LatrSensitivityLevel, UserSettings } from './types';
 
 const STORAGE_KEY_SETTINGS = 'shchitovaya_50hz_settings_v1';
@@ -7,7 +8,8 @@ export const DEFAULT_SETTINGS: UserSettings = {
   humVolume: 0.75,
   hapticsEnabled: true,
   latrSensitivity: 'normal',
-  screenShakeEnabled: true
+  screenShakeEnabled: true,
+  language: detectDefaultLanguage()
 };
 
 export function loadSettings(): UserSettings {
@@ -37,7 +39,10 @@ export function loadSettings(): UserSettings {
       screenShakeEnabled:
         typeof parsed.screenShakeEnabled === 'boolean'
           ? parsed.screenShakeEnabled
-          : DEFAULT_SETTINGS.screenShakeEnabled
+          : DEFAULT_SETTINGS.screenShakeEnabled,
+      language: parsed.language === 'ru' || parsed.language === 'en'
+        ? parsed.language
+        : DEFAULT_SETTINGS.language
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

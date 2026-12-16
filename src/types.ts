@@ -1,3 +1,5 @@
+export type Language = 'ru' | 'en';
+
 export type ScreenMode =
   | 'menu'
   | 'howto'
@@ -5,8 +7,11 @@ export type ScreenMode =
   | 'paused'
   | 'dev_select'
   | 'playing'
+  | 'supply_box'
   | 'victory'
   | 'gameover';
+
+export type RunMode = 'campaign' | 'endless';
 
 export type LatrSensitivityLevel = 'low' | 'normal' | 'high';
 
@@ -16,6 +21,7 @@ export interface UserSettings {
   hapticsEnabled: boolean;
   latrSensitivity: LatrSensitivityLevel;
   screenShakeEnabled: boolean;
+  language: Language;
 }
 
 export type FuseStatus = 'ok' | 'blown' | 'empty' | 'jumper';
@@ -27,23 +33,44 @@ export type RandomEventKind =
   | 'arc_fault'
   | 'lamp_fail';
 
+export type UpgradeId =
+  | 'ceramic_fuses'
+  | 'spare_pack'
+  | 'capacitor_bank'
+  | 'super_dynamo'
+  | 'thick_copper'
+  | 'silence_buffer'
+  | 'grid_stabilizer'
+  | 'hull_repair';
+
+export interface EndlessModifiers {
+  fuseStressMult: number;
+  dischargeCooldownBonus: number;
+  dynamoChargeMult: number;
+  dynamoDrainMult: number;
+  jumperHeatMult: number;
+  silenceWindowBonus: number;
+  syncQuotaBonus: number;
+  maxSpareFuses: number;
+}
+
 export interface ActiveRandomEvent {
   kind: RandomEventKind;
   title: string;
   hint: string;
   timeLeft: number;
   duration: number;
-  progress: number; // 0..1 completion progress
-  targetPhase?: number; // for arc_fault
-  targetConsumer?: number; // for supply_request
+  progress: number;
+  targetPhase?: number;
+  targetConsumer?: number;
 }
 
 export interface FuseSocket {
-  id: number; // 0, 1, 2 (Фаза A, B, C)
+  id: number;
   label: string;
   status: FuseStatus;
-  stress: number; // 0..1 -> blows at 1 for normal fuse
-  heat: number; // 0..1 -> fire at 1 for copper jumper
+  stress: number;
+  heat: number;
   smokeTimer: number;
 }
 
@@ -51,14 +78,14 @@ export interface ConsumerLine {
   id: string;
   label: string;
   shortLabel: string;
-  phaseIndex: number; // 0, 1, or 2
+  phaseIndex: number;
   switchOn: boolean;
-  powered: boolean; // switchOn && fuse conductive
-  disabled: boolean; // locked on Night 1 (e.g. 4th circuit)
-  loadAmps: number; // relative load weight
-  quotaTarget: number; // seconds needed
-  quotaDone: number; // seconds accumulated
-  priorityTimer: number; // > 0 when station urgently requests this line
+  powered: boolean;
+  disabled: boolean;
+  loadAmps: number;
+  quotaTarget: number;
+  quotaDone: number;
+  priorityTimer: number;
 }
 
 export interface SparkParticle {
@@ -82,6 +109,14 @@ export interface SmokeParticle {
   radius: number;
 }
 
+export type TutorialStep =
+  | 'none'
+  | 'flip_switch'
+  | 'pull_fuse'
+  | 'insert_fuse'
+  | 'silence_drop'
+  | 'done';
+
 export interface GameEvents {
   switchFlip: boolean;
   fusePull: boolean;
@@ -99,28 +134,39 @@ export interface GameEvents {
   eventStart: boolean;
   eventSuccess: boolean;
   eventFail: boolean;
+  doorKnock: boolean;
   gameOver: boolean;
   victory: boolean;
 }
 
 export interface GameState {
   mode: ScreenMode;
-  night: number; // 1..7
-  holdPhase: boolean; // true when 100% plan reached before 06:00 (clock speeds up 1.8x to 06:00)
+  runMode: RunMode;
+  night: number; // Campaign 1..7 or Endless shift 1..N
+  holdPhase: boolean;
   shiftDuration: number;
   elapsed: number;
 
+  // Endless roguelike state
+  endlessMods: EndlessModifiers;
+  supplyChoices: UpgradeId[];
+  appliedUpgrades: UpgradeId[];
+
+  // Interactive Night 1 tutorial
+  tutorialStep: TutorialStep;
+  tutorialTimer: number;
+
   // Electrical readings
-  voltage: number; // nominal ~220V (range 140..300)
-  frequency: number; // nominal 50.0 Hz (range 45..55)
+  voltage: number;
+  frequency: number;
   inSync50Hz: boolean;
   boreholeDrift: number;
   boreholeDriftTarget: number;
   driftChangeTimer: number;
-  latrValue: number; // -4.5 .. +4.5 Hz correction controlled by player
+  latrValue: number;
 
   // Surge / Wave state
-  surgeIntensity: number; // 0..1
+  surgeIntensity: number;
   nextWaveTime: number;
   waveCount: number;
 
@@ -131,8 +177,12 @@ export interface GameState {
   eventsCompleted: number;
 
   // Anomaly & Horror
-  anomaly: number; // 0..100
-  integrity: number; // 0..3 hits before total breach
+  anomaly: number;
+  integrity: number;
+  glassCracks: number; // 0, 1, 2 visual cracks on gauges after strikes
+  whisperText: string;
+  whisperTimer: number;
+  knockCooldown: number;
   silenceActive: boolean;
   silenceTimer: number;
   silenceDuration: number;
@@ -141,11 +191,11 @@ export interface GameState {
   reflectionAlpha: number;
 
   // Corridor & Lighting
-  corridorLight: number; // 0..1
-  blackoutTimer: number; // > 0 after ground discharge
-  dynamoCharge: number; // 0..1 flashlight energy
-  arcFlashAlpha: number; // 0..1 blinding white-blue discharge flash
-  screenShake: number; // 0..1
+  corridorLight: number;
+  blackoutTimer: number;
+  dynamoCharge: number;
+  arcFlashAlpha: number;
+  screenShake: number;
 
   // Ground discharge button
   dischargeCooldown: number;

@@ -1,5 +1,13 @@
-import { ENABLE_DEV_LEVEL_SELECT, getNightConfig, NIGHTS } from './config';
-import { formatShiftClock, getPlanProgress } from './gameState';
+import {
+  ENABLE_DEV_LEVEL_SELECT,
+  getLocalizedNightSubtitle,
+  getLocalizedNightTitle,
+  getLocalizedRadio,
+  getNightConfig,
+  NIGHTS
+} from './config';
+import { formatShiftClock, getActiveShiftConfig, getPlanProgress } from './gameState';
+import { consumerLabel, fuseLabel, getLanguage, tr } from './i18n';
 import { LAYOUT, rectCenter, VIRTUAL_W, type Circle, type Rect } from './layout';
 import { drawBevelBox, drawSlottedScrew, getTextures } from './textures';
 import type {
@@ -9,6 +17,7 @@ import type {
   LatrSensitivityLevel,
   UserSettings
 } from './types';
+import { getUpgradeDef } from './upgrades';
 
 export type DragTool = 'none' | 'fuse' | 'jumper';
 
@@ -19,6 +28,7 @@ export interface RenderUIState {
   selectedTool: DragTool;
   muted: boolean;
   unlockedNight: number;
+  endlessBest: number;
   settings: UserSettings;
   settingsReturnMode: 'menu' | 'paused';
 }
@@ -30,7 +40,8 @@ let staticCanvas: HTMLCanvasElement | null = null;
 let staticCacheKey = '';
 
 function ensureStaticLayer(dpr: number): HTMLCanvasElement {
-  const key = `${LAYOUT.w}x${LAYOUT.h}@${LAYOUT.safeTop}:${LAYOUT.safeBottom}@${dpr}`;
+  const lang = getLanguage();
+  const key = `${LAYOUT.w}x${LAYOUT.h}@${LAYOUT.safeTop}:${LAYOUT.safeBottom}@${dpr}@${lang}`;
   if (staticCanvas && staticCacheKey === key) return staticCanvas;
 
   staticCanvas = document.createElement('canvas');
@@ -167,17 +178,17 @@ function ensureStaticLayer(dpr: number): HTMLCanvasElement {
   sctx.fillText('ЩС-7 · 220/380В · ГОСТ 84', 246, dividerY + 15);
 
   // 4. Pre-render static gauge bezels, dials, zones, ticks & titles!
-  drawStaticGaugeFace(sctx, LAYOUT.gauges[0], 'ВОЛЬТ', 'В', [
+  drawStaticGaugeFace(sctx, LAYOUT.gauges[0], tr('ВОЛЬТ', 'VOLT'), tr('В', 'V'), [
     { from: 0, to: 0.25, color: '#9c752d' },
     { from: 0.25, to: 0.63, color: '#42874b' },
     { from: 0.63, to: 1, color: '#b53429' }
   ]);
-  drawStaticGaugeFace(sctx, LAYOUT.gauges[1], 'ЧАСТОТА', '50 Гц', [
+  drawStaticGaugeFace(sctx, LAYOUT.gauges[1], tr('ЧАСТОТА', 'FREQ'), tr('50 Гц', '50 Hz'), [
     { from: 0, to: 0.38, color: '#a84426' },
     { from: 0.38, to: 0.62, color: '#459e52' },
     { from: 0.62, to: 1, color: '#a84426' }
   ]);
-  drawStaticGaugeFace(sctx, LAYOUT.gauges[2], 'ШУМ / ЭМ', 'УГРОЗА', [
+  drawStaticGaugeFace(sctx, LAYOUT.gauges[2], tr('ШУМ / ЭМ', 'NOISE / EM'), tr('УГРОЗА', 'THREAT'), [
     { from: 0, to: 0.45, color: '#397864' },
     { from: 0.45, to: 0.78, color: '#c48d29' },
     { from: 0.78, to: 1, color: '#c42d2d' }
@@ -281,6 +292,13 @@ export function renderGame(
   if (state.reflectionAlpha > 0.04) {
     drawAnomalyReflection(ctx, LAYOUT.gauges[2], state.reflectionAlpha);
   }
+  // Horror detail: cracked gauge glass after anomaly strikes!
+  if (state.glassCracks >= 1) {
+    drawGlassCracks(ctx, LAYOUT.gauges[2], 1);
+  }
+  if (state.glassCracks >= 2) {
+    drawGlassCracks(ctx, LAYOUT.gauges[0], 2);
+  }
 
   // 6. 3 Fuse Sockets (Гнезда пробок)
   for (let i = 0; i < state.fuses.length; i++) {
@@ -329,13 +347,18 @@ export function renderGame(
   drawTopHud(ctx, state, ui.muted);
   drawTicker(ctx, state);
 
+  // 12c. Interactive Night 1 tutorial highlight arrows
+  if (state.mode === 'playing' && state.tutorialStep !== 'none' && state.tutorialStep !== 'done') {
+    drawTutorialHint(ctx, state);
+  }
+
   // 13. Electric arc flash
   if (state.arcFlashAlpha > 0.01) {
     ctx.fillStyle = `rgba(195, 240, 255, ${state.arcFlashAlpha * 0.85})`;
     ctx.fillRect(0, 0, VIRTUAL_W, H);
   }
 
-  // 14. Overlays (Menu / Guide / Settings / Pause / Dev Select / End)
+  // 14. Overlays (Menu / Guide / Settings / Pause / Supply Box / Dev Select / End)
   if (state.mode === 'menu') {
     drawMainMenu(ctx, ui);
   } else if (state.mode === 'howto') {
@@ -344,6 +367,8 @@ export function renderGame(
     drawSettingsScreen(ctx, ui);
   } else if (state.mode === 'paused') {
     drawPauseOverlay(ctx, state);
+  } else if (state.mode === 'supply_box') {
+    drawSupplyBoxScreen(ctx, state, ui);
   } else if (state.mode === 'dev_select') {
     drawDevSelectScreen(ctx, ui);
   } else if (state.mode === 'victory' || state.mode === 'gameover') {
@@ -464,6 +489,18 @@ function drawCorridorDynamic(ctx: CanvasRenderingContext2D, state: GameState): v
       : `rgba(${rCol}, ${Math.max(48, gCol)}, ${Math.max(22, bCol)}, ${0.4 + light * 0.6})`;
   ctx.fill();
 
+  // Creeping dark fingers gripping the top door lip when anomaly is very close
+  if (state.anomaly > 74 || isLurker) {
+    const handX = cx - 64 + Math.sin(state.elapsed * 2.1) * 4;
+    const handY = r.h - 2;
+    ctx.fillStyle = '#050608';
+    for (let f = 0; f < 4; f++) {
+      ctx.beginPath();
+      ctx.ellipse(handX + f * 6.5, handY - 5 - (f % 2) * 3, 2.6, 8, 0.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
   ctx.strokeStyle = '#292f30';
   ctx.lineWidth = 1.4;
   ctx.beginPath();
@@ -491,7 +528,11 @@ function drawTopHud(ctx: CanvasRenderingContext2D, state: GameState, muted: bool
 
   ctx.fillStyle = '#8da195';
   ctx.font = 'bold 9px monospace';
-  ctx.fillText(`НОЧЬ ${state.night}/7`, clockBox.x + 8, clockBox.y + 14);
+  const shiftBadge =
+    state.runMode === 'endless'
+      ? tr(`ВАХТА #${state.night}`, `SHIFT #${state.night}`)
+      : tr(`НОЧЬ ${state.night}/7`, `NIGHT ${state.night}/7`);
+  ctx.fillText(shiftBadge, clockBox.x + 8, clockBox.y + 14);
   if (state.holdPhase) {
     ctx.fillStyle = '#68d47b';
     ctx.fillText('×1.8', clockBox.x + 66, clockBox.y + 14);
@@ -510,11 +551,11 @@ function drawTopHud(ctx: CanvasRenderingContext2D, state: GameState, muted: bool
   const planPct = Math.round(getPlanProgress(state) * 100);
   ctx.fillStyle = planPct >= 85 ? '#7ce88c' : '#e0d29c';
   ctx.font = 'bold 10.5px monospace';
-  ctx.fillText(`ПЛАН ${planPct}%`, planBox.x + 8, planBox.y + 17);
+  ctx.fillText(`${tr('ПЛАН', 'PLAN')} ${planPct}%`, planBox.x + 8, planBox.y + 17);
 
   ctx.fillStyle = '#8da195';
   ctx.font = 'bold 8.5px monospace';
-  ctx.fillText('ЗАЩИТА', planBox.x + 8, planBox.y + 38);
+  ctx.fillText(tr('ЗАЩИТА', 'SHIELD'), planBox.x + 8, planBox.y + 38);
   for (let i = 0; i < 3; i++) {
     const alive = i < state.integrity;
     drawJewelLamp(ctx, planBox.x + 56 + i * 14, planBox.y + 35, 4.4, alive ? 'green' : 'off');
@@ -529,7 +570,7 @@ function drawTopHud(ctx: CanvasRenderingContext2D, state: GameState, muted: bool
   ctx.fillStyle = muted ? '#d66054' : '#b7ccb3';
   ctx.font = 'bold 10px monospace';
   ctx.textAlign = 'center';
-  ctx.fillText(muted ? 'ЗВК✕' : 'ЗВК', mb.x + mb.w / 2, mb.y + 18);
+  ctx.fillText(muted ? tr('ЗВК✕', 'SFX✕') : tr('ЗВК', 'SFX'), mb.x + mb.w / 2, mb.y + 18);
 
   // Pause button
   const gp = LAYOUT.inGamePauseBtn;
@@ -547,9 +588,16 @@ function drawTopHud(ctx: CanvasRenderingContext2D, state: GameState, muted: bool
 function drawCabinetNameplates(ctx: CanvasRenderingContext2D): void {
   const dividerY = LAYOUT.consumers[0].y - 20;
   const fuseLabelY = LAYOUT.fuses[0].y - 10;
-  drawNameplate(ctx, 18, fuseLabelY - 11, 228, 15, 'ГНЕЗДА ПРОБОК · ФАЗЫ A / B / C');
-  drawNameplate(ctx, 266, fuseLabelY - 11, 104, 15, 'ЛАТР · 50 Гц');
-  drawNameplate(ctx, 14, dividerY + 5, 174, 14, 'ПОТРЕБИТЕЛИ СТАНЦИИ');
+  drawNameplate(
+    ctx,
+    18,
+    fuseLabelY - 11,
+    228,
+    15,
+    tr('ГНЕЗДА ПРОБОК · ФАЗЫ A / B / C', 'FUSE SOCKETS · PHASES A / B / C')
+  );
+  drawNameplate(ctx, 266, fuseLabelY - 11, 104, 15, tr('ЛАТР · 50 Гц', 'LATR · 50 Hz'));
+  drawNameplate(ctx, 14, dividerY + 5, 174, 14, tr('ПОТРЕБИТЕЛИ СТАНЦИИ', 'STATION CIRCUITS'));
 }
 
 function drawTicker(ctx: CanvasRenderingContext2D, state: GameState): void {
@@ -582,32 +630,40 @@ function drawTicker(ctx: CanvasRenderingContext2D, state: GameState): void {
     ctx.stroke();
   }
 
+  const isWhisper = !state.silenceActive && !ev && state.whisperTimer > 0;
   const text = state.silenceActive
-    ? `ТИШИНА! ОБЕСТОЧЬ ЩИТ ИЛИ СБРОС (${state.silenceTimer.toFixed(1)}с)`
+    ? tr(
+        `ТИШИНА! ОБЕСТОЧЬ ЩИТ ИЛИ СБРОС (${state.silenceTimer.toFixed(1)}с)`,
+        `SILENCE! CUT POWER OR GROUND DROP (${state.silenceTimer.toFixed(1)}s)`
+      )
     : ev
       ? `${ev.title}: ${ev.hint}`
-      : state.statusMessageTimer > 0
-        ? state.statusMessage
-        : state.holdPhase
-          ? 'ПЛАН 100% · УДЕРЖАНИЕ ДО 06:00 (ЧАСЫ ×1.8)'
-          : state.dynamoCharge >= 0.55
-            ? 'ЛУЧ ФОНАРЯ СДЕРЖИВАЕТ АНОМАЛИЮ И САБОТАЖ'
-            : state.inSync50Hz
-              ? '50 Гц СИНХР. (+15% ПЛАН) · ДЕРЖИ ДО 06:00'
-              : 'ПОДСТРОЙ ЛАТР НА 50 Гц · БЕРЕГИ ПРОБКИ';
+      : isWhisper
+        ? `/// ${state.whisperText} ///`
+        : state.statusMessageTimer > 0
+          ? state.statusMessage
+          : state.holdPhase
+            ? tr('ПЛАН 100% · УДЕРЖАНИЕ ДО 06:00 (ЧАСЫ ×1.8)', '100% PLAN · HOLD UNTIL 06:00 (CLOCK ×1.8)')
+            : state.dynamoCharge >= 0.55
+              ? tr('ЛУЧ ФОНАРЯ СДЕРЖИВАЕТ ТЕНЬ И ТЕМНОТУ', 'FLASHLIGHT BEAM HOLDS BACK SHADOW')
+              : state.inSync50Hz
+                ? tr('50 Гц СИНХР. (+15% ПЛАН) · ДЕРЖИ ДО 06:00', '50 Hz SYNC (+15% PLAN) · HOLD TO 06:00')
+                : tr('ПОДСТРОЙ ЛАТР НА 50 Гц · БЕРЕГИ ПРОБКИ', 'DIAL LATR TO 50 Hz · WATCH FUSES');
 
   ctx.save();
   ctx.fillStyle = state.silenceActive
     ? '#b5f0ff'
     : ev
       ? '#f7d582'
-      : state.statusMessageTimer > 0
-        ? '#ebd086'
-        : state.dynamoCharge >= 0.55
-          ? '#f5dc78'
-          : state.inSync50Hz
-            ? '#82d48f'
-            : '#8c9992';
+      : isWhisper
+        ? '#e87878'
+        : state.statusMessageTimer > 0
+          ? '#ebd086'
+          : state.dynamoCharge >= 0.55
+            ? '#f5dc78'
+            : state.inSync50Hz
+              ? '#82d48f'
+              : '#8c9992';
   ctx.font = 'bold 9.5px monospace';
   ctx.textAlign = 'center';
   ctx.fillText(text.slice(0, 58), t.x + t.w / 2, t.y + 15);
@@ -867,6 +923,74 @@ function drawAnomalyReflection(ctx: CanvasRenderingContext2D, g: Circle, alpha: 
   ctx.restore();
 }
 
+function drawGlassCracks(ctx: CanvasRenderingContext2D, g: Circle, seed: number): void {
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(g.x, g.y, g.r - 6, 0, Math.PI * 2);
+  ctx.clip();
+  ctx.strokeStyle = 'rgba(225, 240, 245, 0.42)';
+  ctx.lineWidth = 1.1;
+  const ox = g.x + (seed === 1 ? 14 : -12);
+  const oy = g.y + (seed === 1 ? -14 : 10);
+  const branches = [
+    [-28, 22],
+    [-16, -24],
+    [24, 18],
+    [12, -26],
+    [-8, 32]
+  ];
+  for (const [dx, dy] of branches) {
+    ctx.beginPath();
+    ctx.moveTo(ox, oy);
+    ctx.lineTo(ox + dx * 0.48 + (seed === 1 ? 3 : -3), oy + dy * 0.52);
+    ctx.lineTo(ox + dx, oy + dy);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawTutorialHint(ctx: CanvasRenderingContext2D, state: GameState): void {
+  const pulse = 0.55 + Math.sin(state.elapsed * 9) * 0.45;
+  ctx.save();
+  ctx.strokeStyle = `rgba(255, 220, 95, ${pulse})`;
+  ctx.lineWidth = 3;
+
+  let targetRect: Rect | null = null;
+  let label = '';
+  if (state.tutorialStep === 'flip_switch') {
+    targetRect = LAYOUT.consumers[0];
+    label = tr('ВКЛЮЧИ ↑', 'TURN ON ↑');
+  } else if (state.tutorialStep === 'pull_fuse') {
+    targetRect = LAYOUT.fuses[0];
+    label = tr('ТАП ВЫНУТЬ', 'TAP TO PULL');
+  } else if (state.tutorialStep === 'insert_fuse') {
+    targetRect = LAYOUT.spareTray;
+    label = tr('ТЯНИ В Ф1 ↑', 'DRAG TO F1 ↑');
+    // Animated guide arrow from spare tray to F1
+    const from = rectCenter(LAYOUT.spareTray);
+    const to = rectCenter(LAYOUT.fuses[0]);
+    ctx.setLineDash([7, 5]);
+    ctx.beginPath();
+    ctx.moveTo(from.x, from.y - 30);
+    ctx.lineTo(to.x, to.y + 34);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  } else if (state.tutorialStep === 'silence_drop' && state.silenceActive) {
+    targetRect = LAYOUT.dischargeBtn;
+    label = tr('ЖМИ СБРОС!', 'HIT DROP!');
+  }
+
+  if (targetRect) {
+    roundRect(ctx, targetRect.x - 3, targetRect.y - 3, targetRect.w + 6, targetRect.h + 6, 8);
+    ctx.stroke();
+    ctx.fillStyle = '#ffe078';
+    ctx.font = 'bold 10px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, targetRect.x + targetRect.w / 2, targetRect.y - 8);
+  }
+  ctx.restore();
+}
+
 function drawFuseSocket(
   ctx: CanvasRenderingContext2D,
   r: Rect,
@@ -912,7 +1036,7 @@ function drawFuseSocket(
   ctx.fillStyle = '#b4c0b9';
   ctx.font = 'bold 9.5px monospace';
   ctx.textAlign = 'center';
-  ctx.fillText(fuse.label, cx, r.y + 15);
+  ctx.fillText(fuseLabel(fuse.id), cx, r.y + 15);
 
   drawBrassClip(ctx, cx - 13, r.y + 20, 26, 9);
   drawBrassClip(ctx, cx - 13, r.y + 59, 26, 9);
@@ -927,12 +1051,12 @@ function drawFuseSocket(
     }
     ctx.fillStyle = fuse.stress > 0.6 ? '#ff7c47' : '#63c977';
     ctx.font = 'bold 8.5px monospace';
-    ctx.fillText(fuse.stress > 0.6 ? 'ГРЕЕТСЯ!' : 'НОРМ', cx, r.y + 84);
+    ctx.fillText(fuse.stress > 0.6 ? tr('ГРЕЕТСЯ!', 'HOT!') : tr('НОРМ', 'OK'), cx, r.y + 84);
   } else if (fuse.status === 'blown') {
     drawCeramicFuseBody(ctx, cx, r.y + 24, 20, 41, 0, true);
     ctx.fillStyle = '#ff6b57';
     ctx.font = 'bold 8px monospace';
-    ctx.fillText('ТАП: ВЫНУТЬ', cx, r.y + 83);
+    ctx.fillText(tr('ТАП: ВЫНУТЬ', 'TAP: PULL'), cx, r.y + 83);
   } else if (fuse.status === 'empty') {
     ctx.fillStyle = '#090b0c';
     ctx.fillRect(cx - 10, r.y + 29, 20, 30);
@@ -943,7 +1067,11 @@ function drawFuseSocket(
     ctx.setLineDash([]);
     ctx.fillStyle = '#ffd670';
     ctx.font = 'bold 7.5px monospace';
-    ctx.fillText(spareFuses > 0 ? 'СЮДА ПРОБКУ' : 'СЮДА ЖУЧОК', cx, r.y + 83);
+    ctx.fillText(
+      spareFuses > 0 ? tr('СЮДА ПРОБКУ', 'DROP FUSE') : tr('СЮДА ЖУЧОК', 'DROP WIRE'),
+      cx,
+      r.y + 83
+    );
   } else if (fuse.status === 'jumper') {
     const h = fuse.heat;
     const cr = Math.round(215 + h * 40);
@@ -974,7 +1102,7 @@ function drawFuseSocket(
 
     ctx.fillStyle = h > 0.65 ? '#ff5533' : '#eb9e52';
     ctx.font = 'bold 8px monospace';
-    ctx.fillText(`ЖУЧОК ${Math.round(h * 100)}%`, cx, r.y + 83);
+    ctx.fillText(`${tr('ЖУЧОК', 'WIRE')} ${Math.round(h * 100)}%`, cx, r.y + 83);
   }
   ctx.restore();
 }
@@ -1153,8 +1281,9 @@ function drawLatr(ctx: CanvasRenderingContext2D, c: Circle, state: GameState): v
   ctx.fillStyle = state.inSync50Hz ? '#6de081' : '#e3815b';
   ctx.font = 'bold 9.5px monospace';
   ctx.textAlign = 'center';
+  const hzUnit = tr('Гц', 'Hz');
   ctx.fillText(
-    state.inSync50Hz ? `${state.frequency.toFixed(1)} Гц ✓` : `${state.frequency.toFixed(1)} Гц ↻`,
+    state.inSync50Hz ? `${state.frequency.toFixed(1)} ${hzUnit} ✓` : `${state.frequency.toFixed(1)} ${hzUnit} ↻`,
     c.x + 6,
     c.y + c.r + 13
   );
@@ -1226,10 +1355,10 @@ function drawConsumerChannel(
     ctx.fillStyle = '#5c6966';
     ctx.font = 'bold 10px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText('РЕЗЕРВ', cx, r.y + r.h * 0.44);
+    ctx.fillText(tr('РЕЗЕРВ', 'LOCKED'), cx, r.y + r.h * 0.44);
     ctx.font = '8.5px monospace';
-    ctx.fillText('ОТКРОЕТСЯ', cx, r.y + r.h * 0.56);
-    ctx.fillText('В НОЧИ 2', cx, r.y + r.h * 0.64);
+    ctx.fillText(tr('ОТКРОЕТСЯ', 'UNLOCKS'), cx, r.y + r.h * 0.56);
+    ctx.fillText(tr('В НОЧИ 2', 'NIGHT 2'), cx, r.y + r.h * 0.64);
     ctx.restore();
     return;
   }
@@ -1252,7 +1381,7 @@ function drawConsumerChannel(
   ctx.fillStyle = '#dde5dc';
   ctx.font = 'bold 11px monospace';
   ctx.textAlign = 'center';
-  ctx.fillText(c.shortLabel, cx, r.y + 23);
+  ctx.fillText(consumerLabel(c.id, c.shortLabel), cx, r.y + 23);
 
   const lampY = r.y + 40;
   const lampColor = c.powered
@@ -1283,7 +1412,7 @@ function drawConsumerChannel(
 
   ctx.fillStyle = pct >= 1 ? '#6ee081' : '#b8c4bd';
   ctx.font = 'bold 9px monospace';
-  ctx.fillText(pct >= 1 ? 'ГОТОВО' : `${Math.round(pct * 100)}%`, cx, barY + 23);
+  ctx.fillText(pct >= 1 ? tr('ГОТОВО', 'DONE') : `${Math.round(pct * 100)}%`, cx, barY + 23);
 
   // 3D Heavy Metal Toggle Switch
   const swY = r.y + Math.min(r.h - 48, 128);
@@ -1349,7 +1478,7 @@ function drawConsumerChannel(
 
   ctx.fillStyle = c.switchOn ? '#6ce080' : '#6f7b78';
   ctx.font = 'bold 9px monospace';
-  ctx.fillText(c.switchOn ? 'ВКЛ' : 'ВЫКЛ', cx, r.y + r.h - 7);
+  ctx.fillText(c.switchOn ? tr('ВКЛ', 'ON') : tr('ВЫКЛ', 'OFF'), cx, r.y + r.h - 7);
   ctx.restore();
 }
 
@@ -1369,7 +1498,7 @@ function drawBottomZoneDynamic(ctx: CanvasRenderingContext2D, state: GameState, 
   }
   ctx.fillStyle = '#c2cdc7';
   ctx.font = 'bold 10px monospace';
-  ctx.fillText('ПРОБКИ', st.x + st.w / 2, st.y + 16);
+  ctx.fillText(tr('ПРОБКИ', 'FUSES'), st.x + st.w / 2, st.y + 16);
 
   for (let i = 0; i < Math.min(5, state.spareFuses); i++) {
     const fx = st.x + 16 + i * 16;
@@ -1378,14 +1507,14 @@ function drawBottomZoneDynamic(ctx: CanvasRenderingContext2D, state: GameState, 
   if (state.spareFuses === 0) {
     ctx.fillStyle = '#c45145';
     ctx.font = 'bold 10.5px monospace';
-    ctx.fillText('КОНЧИЛИСЬ', st.x + st.w / 2, st.y + 56);
+    ctx.fillText(tr('КОНЧИЛИСЬ', 'EMPTY'), st.x + st.w / 2, st.y + 56);
   }
   ctx.fillStyle = '#e5d8aa';
   ctx.font = 'bold 12px monospace';
   ctx.fillText(`×${state.spareFuses}`, st.x + st.w / 2, st.y + 93);
   ctx.fillStyle = '#8b9992';
   ctx.font = '8px monospace';
-  ctx.fillText('ТЯНИ В ГНЕЗДО ↑', st.x + st.w / 2, st.y + 114);
+  ctx.fillText(tr('ТЯНИ В ГНЕЗДО ↑', 'DRAG TO SOCKET ↑'), st.x + st.w / 2, st.y + 114);
 
   // 2. Copper Wire Coil («ЖУЧОК»)
   const cc = LAYOUT.copperCoil;
@@ -1399,7 +1528,7 @@ function drawBottomZoneDynamic(ctx: CanvasRenderingContext2D, state: GameState, 
   const ccx = cc.x + cc.w / 2;
   ctx.fillStyle = '#e8aa6d';
   ctx.font = 'bold 9.5px monospace';
-  ctx.fillText('ЖУЧОК', ccx, cc.y + 16);
+  ctx.fillText(tr('ЖУЧОК', 'JUMPER'), ccx, cc.y + 16);
 
   for (let i = 0; i < 3; i++) {
     const cy = cc.y + 44 + i * 9;
@@ -1411,9 +1540,9 @@ function drawBottomZoneDynamic(ctx: CanvasRenderingContext2D, state: GameState, 
   }
   ctx.fillStyle = '#cca076';
   ctx.font = '7.5px monospace';
-  ctx.fillText('ВМЕСТО ПРОБКИ', ccx, cc.y + 98);
+  ctx.fillText(tr('ВМЕСТО ПРОБКИ', 'BYPASS WIRE'), ccx, cc.y + 98);
   ctx.fillStyle = '#a67252';
-  ctx.fillText('МЕДЬ · ГРЕЕТСЯ', ccx, cc.y + 114);
+  ctx.fillText(tr('МЕДЬ · ГРЕЕТСЯ', 'COPPER · HEATS'), ccx, cc.y + 114);
 
   // 3. Soviet Ribbed Dynamo Flashlight
   const db = LAYOUT.dynamoBtn;
@@ -1434,7 +1563,7 @@ function drawBottomZoneDynamic(ctx: CanvasRenderingContext2D, state: GameState, 
 
   ctx.fillStyle = '#c2d1db';
   ctx.font = 'bold 10px monospace';
-  ctx.fillText('ФОНАРЬ', dcx, db.y + 16);
+  ctx.fillText(tr('ФОНАРЬ', 'LIGHT'), dcx, db.y + 16);
 
   // Ribbed dynamo flashlight body
   ctx.fillStyle = '#536066';
@@ -1468,7 +1597,7 @@ function drawBottomZoneDynamic(ctx: CanvasRenderingContext2D, state: GameState, 
 
   ctx.fillStyle = beamActive ? '#7be38d' : dynamoUrgent ? '#f5d469' : '#8e9c96';
   ctx.font = 'bold 7.5px monospace';
-  ctx.fillText(beamActive ? 'ЛУЧ АКТИВЕН' : 'ЖМИ ДИНАМО', dcx, db.y + 112);
+  ctx.fillText(beamActive ? tr('ЛУЧ АКТИВЕН', 'BEAM ACTIVE') : tr('ЖМИ ДИНАМО', 'PUMP DYNAMO'), dcx, db.y + 112);
 
   // 4. Red E-Stop Mushroom Button
   const gb = LAYOUT.dischargeBtn;
@@ -1520,8 +1649,14 @@ function drawBottomZoneDynamic(ctx: CanvasRenderingContext2D, state: GameState, 
 
   ctx.fillStyle = ready ? '#ffd8cf' : '#947672';
   ctx.font = 'bold 9px monospace';
-  ctx.fillText('СБРОС', gcx, gb.y + 102);
-  ctx.fillText(ready ? 'НА ЗЕМЛЮ' : `ЗАРЯД ${Math.ceil(state.dischargeCooldown)}с`, gcx, gb.y + 115);
+  ctx.fillText(tr('СБРОС', 'GROUND'), gcx, gb.y + 102);
+  ctx.fillText(
+    ready
+      ? tr('НА ЗЕМЛЮ', 'DROP')
+      : tr(`ЗАРЯД ${Math.ceil(state.dischargeCooldown)}с`, `WAIT ${Math.ceil(state.dischargeCooldown)}s`),
+    gcx,
+    gb.y + 115
+  );
 
   ctx.restore();
 }
@@ -1618,11 +1753,10 @@ function drawMainMenu(ctx: CanvasRenderingContext2D, ui: RenderUIState): void {
 
   const cx = VIRTUAL_W / 2;
   const curCfg = getNightConfig(ui.unlockedNight);
-  const topY = Math.max(LAYOUT.safeTop + 36, LAYOUT.menuPlayBtn.y - 302);
+  const topY = Math.max(LAYOUT.safeTop + 26, LAYOUT.menuPlayBtn.y - 290);
 
-  // Heavy analog emblem (isolated state so textAlign never leaks!)
-  const emblem: Circle = { x: cx, y: topY + 84, r: 52 };
-  drawStaticGaugeFace(ctx, emblem, 'УЗЕЛ-7', 'Гц', [
+  const emblem: Circle = { x: cx, y: topY + 78, r: 50 };
+  drawStaticGaugeFace(ctx, emblem, tr('УЗЕЛ-7', 'NODE-7'), tr('Гц', 'Hz'), [
     { from: 0, to: 0.38, color: '#a84426' },
     { from: 0.38, to: 0.62, color: '#459e52' },
     { from: 0.62, to: 1, color: '#a84426' }
@@ -1631,48 +1765,167 @@ function drawMainMenu(ctx: CanvasRenderingContext2D, ui: RenderUIState): void {
 
   ctx.textAlign = 'center';
   ctx.fillStyle = '#7e8f87';
-  ctx.font = 'bold 10.5px monospace';
-  ctx.fillText('СОВЕТСКИЙ ГЕОФИЗИЧЕСКИЙ КОМПЛЕКС · 1998', cx, topY);
+  ctx.font = 'bold 10px monospace';
+  ctx.fillText(tr('СОВЕТСКИЙ ГЕОФИЗИЧЕСКИЙ КОМПЛЕКС · 1998', 'SOVIET GEOPHYSICAL COMPLEX · 1998'), cx, topY);
 
   ctx.fillStyle = '#ebe3ca';
-  ctx.font = 'bold 34px monospace';
-  ctx.fillText('ЩИТОВАЯ 50 Гц', cx, topY + 182);
+  ctx.font = 'bold 31px monospace';
+  ctx.fillText(tr('ЩИТОВАЯ 50 Гц', 'SWITCHBOARD 50 Hz'), cx, topY + 170);
 
   ctx.fillStyle = '#cf923c';
-  ctx.font = 'bold 12.5px monospace';
-  ctx.fillText('КАМПАНИЯ · УЗЕЛ-7 (7 НОЧЕЙ)', cx, topY + 210);
+  ctx.font = 'bold 11.5px monospace';
+  ctx.fillText(tr('КАМПАНИЯ (7 НОЧЕЙ) + БЕСКОНЕЧНАЯ ВАХТА', '7-NIGHT CAMPAIGN + ENDLESS ROGUELITE'), cx, topY + 196);
 
   ctx.fillStyle = '#131919';
-  roundRect(ctx, 36, topY + 230, 318, 58, 6);
+  roundRect(ctx, 36, topY + 214, 318, 56, 6);
   ctx.fill();
-  drawBevelBox(ctx, 36, topY + 230, 318, 58, 6, true);
+  drawBevelBox(ctx, 36, topY + 214, 318, 56, 6, true);
   ctx.fillStyle = '#e0d5b0';
   ctx.font = 'bold 12px monospace';
-  ctx.fillText(`НОЧЬ ${curCfg.night}: ${curCfg.title}`, cx, topY + 254);
+  ctx.fillText(
+    `${tr('НОЧЬ', 'NIGHT')} ${curCfg.night}: ${getLocalizedNightTitle(curCfg)}`,
+    cx,
+    topY + 237
+  );
   ctx.fillStyle = '#8b9992';
   ctx.font = '10px monospace';
-  ctx.fillText(curCfg.subtitle, cx, topY + 274);
+  ctx.fillText(getLocalizedNightSubtitle(curCfg), cx, topY + 257);
 
   drawButton(
     ctx,
     LAYOUT.menuPlayBtn,
-    ui.unlockedNight > 1 ? `ИГРАТЬ · НОЧЬ ${ui.unlockedNight}` : 'НАЧАТЬ СМЕНУ · НОЧЬ 1',
+    ui.unlockedNight > 1
+      ? tr(`КАМПАНИЯ · НОЧЬ ${ui.unlockedNight}`, `CAMPAIGN · NIGHT ${ui.unlockedNight}`)
+      : tr('НАЧАТЬ КАМПАНИЮ · НОЧЬ 1', 'START CAMPAIGN · NIGHT 1'),
     '#397342',
     '#cde6cf',
-    16
+    15
   );
-  drawButton(ctx, LAYOUT.menuHowToBtn, 'КАК ИГРАТЬ / СХЕМА ЩИТА', '#1e2729', '#b8c7c1', 13);
-  drawButton(ctx, LAYOUT.menuSettingsBtn, 'НАСТРОЙКИ', '#1d2428', '#b8c7c1', 14);
+  drawButton(
+    ctx,
+    LAYOUT.menuEndlessBtn,
+    ui.endlessBest > 0
+      ? tr(`БЕСКОНЕЧНАЯ ВАХТА · РЕКОРД: ${ui.endlessBest}`, `ENDLESS SHIFT · BEST: ${ui.endlessBest}`)
+      : tr('БЕСКОНЕЧНАЯ ВАХТА (РОГАЛИК)', 'ENDLESS SHIFT (ROGUELITE)'),
+    '#3d2d18',
+    '#f2c96d',
+    13.5
+  );
+  drawButton(
+    ctx,
+    LAYOUT.menuHowToBtn,
+    tr('КАК ИГРАТЬ / СХЕМА ЩИТА', 'HOW TO PLAY / SCHEMATIC'),
+    '#1e2729',
+    '#b8c7c1',
+    13
+  );
+  drawButton(ctx, LAYOUT.menuSettingsBtn, tr('НАСТРОЙКИ', 'SETTINGS'), '#1d2428', '#b8c7c1', 13.5);
 
   if (ENABLE_DEV_LEVEL_SELECT) {
-    drawButton(ctx, LAYOUT.menuDevBtn, '[DEV] ВЫБОР НОЧИ (1–7)', '#3a2a19', '#f0c36d', 13);
+    drawButton(ctx, LAYOUT.menuDevBtn, tr('[DEV] ВЫБОР НОЧИ (1–7)', '[DEV] NIGHT SELECT (1–7)'), '#2e2217', '#d9a441', 12.5);
   }
 
   ctx.textAlign = 'center';
   ctx.fillStyle = '#5e6b66';
   ctx.font = '10px monospace';
-  ctx.fillText('ИГРАЙ СО ЗВУКОМ · ПОРТРЕТНЫЙ РЕЖИМ', cx, H - LAYOUT.safeBottom - 16);
+  ctx.fillText(tr('v0.2-beta · ИГРАЙ СО ЗВУКОМ', 'v0.2-beta · PLAY WITH AUDIO'), cx, H - LAYOUT.safeBottom - 14);
   ctx.restore();
+}
+
+function drawSupplyBoxScreen(ctx: CanvasRenderingContext2D, state: GameState, ui: RenderUIState): void {
+  const H = LAYOUT.h;
+  ctx.save();
+  ctx.fillStyle = 'rgba(6, 8, 9, 0.94)';
+  ctx.fillRect(0, 0, VIRTUAL_W, H);
+
+  const cx = VIRTUAL_W / 2;
+  const topY = LAYOUT.safeTop + 44;
+  ctx.textAlign = 'center';
+
+  ctx.fillStyle = '#68d47b';
+  ctx.font = 'bold 24px monospace';
+  ctx.fillText(
+    tr(`ВАХТА #${state.night} ПРОЙДЕНА!`, `SHIFT #${state.night} CLEARED!`),
+    cx,
+    topY
+  );
+
+  ctx.fillStyle = '#f2c96d';
+  ctx.font = 'bold 14px monospace';
+  ctx.fillText(tr('ЯЩИК СНАБЖЕНИЯ · ВЫБЕРИ 1 ИЗ 3', 'SUPPLY BOX · PICK 1 OF 3'), cx, topY + 34);
+
+  ctx.fillStyle = '#8e9c96';
+  ctx.font = '11px monospace';
+  ctx.fillText(
+    tr(
+      `Пробок: ${state.spareFuses} · Защита: ${state.integrity}/3 · Рекорд: ${ui.endlessBest}`,
+      `Fuses: ${state.spareFuses} · Shield: ${state.integrity}/3 · Best: ${ui.endlessBest}`
+    ),
+    cx,
+    topY + 62
+  );
+
+  for (let i = 0; i < state.supplyChoices.length; i++) {
+    const id = state.supplyChoices[i];
+    const def = getUpgradeDef(id);
+    const r = LAYOUT.supplyCards[i];
+    if (!r) continue;
+
+    ctx.fillStyle = '#151b1c';
+    roundRect(ctx, r.x, r.y, r.w, r.h, 7);
+    ctx.fill();
+    drawBevelBox(ctx, r.x, r.y, r.w, r.h, 7, false);
+    ctx.strokeStyle = def.color;
+    ctx.lineWidth = 1.8;
+    roundRect(ctx, r.x + 1, r.y + 1, r.w - 2, r.h - 2, 6);
+    ctx.stroke();
+
+    ctx.fillStyle = def.color;
+    ctx.fillRect(r.x + 10, r.y + 12, 5, r.h - 24);
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#f2ede0';
+    ctx.font = 'bold 14px monospace';
+    ctx.fillText(def.title(), r.x + 26, r.y + 38);
+
+    ctx.fillStyle = '#b4c2bb';
+    ctx.font = '11px monospace';
+    wrapLeftText(ctx, def.desc(), r.x + 26, r.y + 62, r.w - 40, 17);
+  }
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#7e8f87';
+  ctx.font = '10px monospace';
+  ctx.fillText(
+    tr(`Нажми на модуль, чтобы начать Вахту #${state.night + 1}`, `Tap a module to begin Shift #${state.night + 1}`),
+    cx,
+    H - LAYOUT.safeBottom - 26
+  );
+  ctx.restore();
+}
+
+function wrapLeftText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+  lineHeight: number
+): void {
+  const words = text.split(' ');
+  let line = '';
+  let cy = y;
+  for (const w of words) {
+    const test = line ? `${line} ${w}` : w;
+    if (ctx.measureText(test).width > maxWidth && line) {
+      ctx.fillText(line, x, cy);
+      line = w;
+      cy += lineHeight;
+    } else {
+      line = test;
+    }
+  }
+  if (line) ctx.fillText(line, x, cy);
 }
 
 function drawHowToScreen(ctx: CanvasRenderingContext2D): void {
@@ -1686,56 +1939,106 @@ function drawHowToScreen(ctx: CanvasRenderingContext2D): void {
   ctx.textAlign = 'center';
   ctx.fillStyle = '#e8e0c8';
   ctx.font = 'bold 21px monospace';
-  ctx.fillText('ИНСТРУКЦИЯ ДЕЖУРНОГО', cx, startY);
+  ctx.fillText(tr('ИНСТРУКЦИЯ ДЕЖУРНОГО', 'OPERATOR MANUAL'), cx, startY);
 
-  const cards: Array<{ title: string; color: string; lines: string[] }> = [
-    {
-      title: '1. ЦЕЛЬ СМЕНЫ',
-      color: '#68d47b',
-      lines: [
-        'Продержись до 06:00 утра и набери 85%+',
-        'плана питания на потребителях. При 100%',
-        'плана часы ускоряются (×1.8) до пересменки.'
-      ]
-    },
-    {
-      title: '2. ГНЕЗДА ПРОБОК (ФАЗЫ A · B · C)',
-      color: '#f2c96d',
-      lines: [
-        '3 держателя над тумблерами – гнезда пробок.',
-        'От перегруза пробка сгорает:',
-        'ТАП по сгоревшей (вынуть) → ТЯНИ новую',
-        'пробку из лотка снизу в пустое гнездо.'
-      ]
-    },
-    {
-      title: '3. ЧТО ТАКОЕ «ЖУЧОК» (МЕДЬ)?',
-      color: '#e89d54',
-      lines: [
-        'Аварийная медная проволока вместо пробки.',
-        'Тяни её в пустое гнездо, если пробки',
-        'кончились! Не перегорает от тока, но',
-        'раскаляется – отключай фазу, иначе пожар.'
-      ]
-    },
-    {
-      title: '4. ЛАТР И ДИНАМО-ФОНАРЬ',
-      color: '#7cc7e8',
-      lines: [
-        '• ЛАТР держит 50 Гц (+15% к скорости плана).',
-        '• ФОНАРЬ освещает темный щит, тормозит',
-        '  аномалию, блокирует саботаж и гонит Тень!'
-      ]
-    },
-    {
-      title: '5. РЕЗКАЯ ТИШИНА И «СБРОС НА ЗЕМЛЮ»',
-      color: '#ff6b57',
-      lines: [
-        'Если гул резко пропал – за ~1.8с выключи',
-        'все тумблеры ИЛИ жми красную кнопку СБРОС!'
-      ]
-    }
-  ];
+  const cards: Array<{ title: string; color: string; lines: string[] }> =
+    getLanguage() === 'en'
+      ? [
+          {
+            title: '1. SHIFT GOAL',
+            color: '#68d47b',
+            lines: [
+              'Survive until 06:00 with at least 85% of',
+              'the power plan done. At 100%, the shift',
+              'clock accelerates (x1.8) until relief.'
+            ]
+          },
+          {
+            title: '2. FUSE SOCKETS (PHASES A · B · C)',
+            color: '#f2c96d',
+            lines: [
+              '3 holders above switches protect phases.',
+              'If a fuse blows under overload:',
+              'TAP blown fuse (pull) → DRAG a spare',
+              'fuse from bottom tray into empty socket.'
+            ]
+          },
+          {
+            title: '3. COPPER JUMPER WIRE',
+            color: '#e89d54',
+            lines: [
+              'Emergency bypass when fuses run out.',
+              'Drag into an empty socket: it NEVER',
+              'blows, but heats up red-hot—cut its',
+              'phase before it sets the cabinet on fire!'
+            ]
+          },
+          {
+            title: '4. LATR (50 Hz) & DYNAMO FLASHLIGHT',
+            color: '#7cc7e8',
+            lines: [
+              '• Dial LATR to hold 50 Hz (+15% plan).',
+              '• Pump FLASHLIGHT in darkness to read',
+              '  gauges and repel the corridor Shadow.'
+            ]
+          },
+          {
+            title: '5. SILENCE COLLAPSE & GROUND DROP',
+            color: '#ff6b57',
+            lines: [
+              'If the 50 Hz hum suddenly cuts dead,',
+              'cut ALL switches OR hit RED GROUND DROP!'
+            ]
+          }
+        ]
+      : [
+          {
+            title: '1. ЦЕЛЬ СМЕНЫ',
+            color: '#68d47b',
+            lines: [
+              'Продержись до 06:00 утра и набери 85%+',
+              'плана питания на потребителях. При 100%',
+              'плана часы ускоряются (×1.8) до пересменки.'
+            ]
+          },
+          {
+            title: '2. ГНЕЗДА ПРОБОК (ФАЗЫ A · B · C)',
+            color: '#f2c96d',
+            lines: [
+              '3 держателя над тумблерами – гнезда пробок.',
+              'От перегруза пробка сгорает:',
+              'ТАП по сгоревшей (вынуть) → ТЯНИ новую',
+              'пробку из лотка снизу в пустое гнездо.'
+            ]
+          },
+          {
+            title: '3. ЧТО ТАКОЕ «ЖУЧОК» (МЕДЬ)?',
+            color: '#e89d54',
+            lines: [
+              'Аварийная медная проволока вместо пробки.',
+              'Тяни её в пустое гнездо, если пробки',
+              'кончились! Не перегорает от тока, но',
+              'раскаляется – отключай фазу, иначе пожар.'
+            ]
+          },
+          {
+            title: '4. ЛАТР И ДИНАМО-ФОНАРЬ',
+            color: '#7cc7e8',
+            lines: [
+              '• ЛАТР держит 50 Гц (+15% к скорости плана).',
+              '• ФОНАРЬ освещает темный щит, тормозит',
+              '  аномалию, блокирует саботаж и гонит Тень!'
+            ]
+          },
+          {
+            title: '5. РЕЗКАЯ ТИШИНА И «СБРОС НА ЗЕМЛЮ»',
+            color: '#ff6b57',
+            lines: [
+              'Если гул резко пропал – за ~1.8с выключи',
+              'все тумблеры ИЛИ жми красную кнопку СБРОС!'
+            ]
+          }
+        ];
 
   let y = startY + 24;
   ctx.textAlign = 'left';
@@ -1758,7 +2061,7 @@ function drawHowToScreen(ctx: CanvasRenderingContext2D): void {
     y += h + 10;
   }
 
-  drawButton(ctx, LAYOUT.backBtn, 'НАЗАД В МЕНЮ', '#243033', '#d4e0db', 15);
+  drawButton(ctx, LAYOUT.backBtn, tr('НАЗАД В МЕНЮ', 'BACK TO MENU'), '#243033', '#d4e0db', 15);
   ctx.restore();
 }
 
@@ -1769,30 +2072,34 @@ function drawPauseOverlay(ctx: CanvasRenderingContext2D, state: GameState): void
   ctx.fillRect(0, 0, VIRTUAL_W, H);
 
   const cx = VIRTUAL_W / 2;
-  const cfg = getNightConfig(state.night);
+  const cfg = getActiveShiftConfig(state);
   const topY = LAYOUT.pauseResumeBtn.y - 138;
   ctx.textAlign = 'center';
 
   ctx.fillStyle = '#e8e0c8';
   ctx.font = 'bold 30px monospace';
-  ctx.fillText('ПАУЗА', cx, topY);
+  ctx.fillText(tr('ПАУЗА', 'PAUSED'), cx, topY);
 
   ctx.fillStyle = '#c48a3b';
   ctx.font = 'bold 13px monospace';
-  ctx.fillText(`НОЧЬ ${state.night}: ${cfg.title}`, cx, topY + 34);
+  ctx.fillText(
+    `${state.runMode === 'endless' ? tr('ВАХТА #', 'SHIFT #') : tr('НОЧЬ ', 'NIGHT ')}${state.night}: ${getLocalizedNightTitle(cfg)}`,
+    cx,
+    topY + 34
+  );
 
   ctx.fillStyle = '#9aa8a1';
   ctx.font = '12px monospace';
   ctx.fillText(
-    `Время: ${formatShiftClock(state.elapsed, state.shiftDuration)} · План: ${Math.round(getPlanProgress(state) * 100)}%`,
+    `${tr('Время', 'Time')}: ${formatShiftClock(state.elapsed, state.shiftDuration)} · ${tr('План', 'Plan')}: ${Math.round(getPlanProgress(state) * 100)}%`,
     cx,
     topY + 66
   );
 
-  drawButton(ctx, LAYOUT.pauseResumeBtn, 'ПРОДОЛЖИТЬ', '#397342', '#d7f0da', 16);
-  drawButton(ctx, LAYOUT.pauseRestartBtn, 'НАЧАТЬ СНАЧАЛА', '#3b2b1c', '#ebc073', 14);
-  drawButton(ctx, LAYOUT.pauseSettingsBtn, 'НАСТРОЙКИ', '#1f282b', '#bfd0ca', 14);
-  drawButton(ctx, LAYOUT.pauseMenuBtn, 'ВЫЙТИ В МЕНЮ', '#381e1d', '#e89d95', 14);
+  drawButton(ctx, LAYOUT.pauseResumeBtn, tr('ПРОДОЛЖИТЬ', 'RESUME'), '#397342', '#d7f0da', 16);
+  drawButton(ctx, LAYOUT.pauseRestartBtn, tr('НАЧАТЬ СНАЧАЛА', 'RESTART SHIFT'), '#3b2b1c', '#ebc073', 14);
+  drawButton(ctx, LAYOUT.pauseSettingsBtn, tr('НАСТРОЙКИ', 'SETTINGS'), '#1f282b', '#bfd0ca', 14);
+  drawButton(ctx, LAYOUT.pauseMenuBtn, tr('ВЫЙТИ В МЕНЮ', 'MAIN MENU'), '#381e1d', '#e89d95', 14);
 
   ctx.restore();
 }
@@ -1805,37 +2112,37 @@ function drawSettingsScreen(ctx: CanvasRenderingContext2D, ui: RenderUIState): v
 
   const cx = VIRTUAL_W / 2;
   const s = ui.settings;
-  const titleY = LAYOUT.settingMasterSlider.y - 96;
+  const titleY = LAYOUT.settingMasterSlider.y - 82;
   ctx.textAlign = 'center';
   ctx.fillStyle = '#e8e0c8';
   ctx.font = 'bold 24px monospace';
-  ctx.fillText('НАСТРОЙКИ', cx, titleY);
+  ctx.fillText(tr('НАСТРОЙКИ', 'SETTINGS'), cx, titleY);
 
   ctx.fillStyle = '#7e8f87';
   ctx.font = '10px monospace';
-  ctx.fillText('СОХРАНЯЮТСЯ АВТОМАТИЧЕСКИ', cx, titleY + 24);
+  ctx.fillText(tr('СОХРАНЯЮТСЯ АВТОМАТИЧЕСКИ', 'SAVED AUTOMATICALLY'), cx, titleY + 22);
 
-  drawSliderControl(ctx, LAYOUT.settingMasterSlider, 'ОБЩАЯ ГРОМКОСТЬ', s.masterVolume, '#57c96b');
-  drawSliderControl(ctx, LAYOUT.settingHumSlider, 'ГРОМКОСТЬ ГУЛА 50 Гц', s.humVolume, '#d9a441');
+  drawSliderControl(ctx, LAYOUT.settingMasterSlider, tr('ОБЩАЯ ГРОМКОСТЬ', 'MASTER VOLUME'), s.masterVolume, '#57c96b');
+  drawSliderControl(ctx, LAYOUT.settingHumSlider, tr('ГРОМКОСТЬ ГУЛА 50 Гц', '50 Hz HUM VOLUME'), s.humVolume, '#d9a441');
 
   drawButton(
     ctx,
     LAYOUT.settingHapticsBtn,
-    `ВИБРООТДАЧА: ${s.hapticsEnabled ? 'ВКЛ' : 'ВЫКЛ'}`,
+    `${tr('ВИБРООТДАЧА', 'HAPTICS')}: ${s.hapticsEnabled ? tr('ВКЛ', 'ON') : tr('ВЫКЛ', 'OFF')}`,
     s.hapticsEnabled ? '#203324' : '#261d1d',
     s.hapticsEnabled ? '#65d478' : '#b86a63',
-    14
+    13.5
   );
 
   ctx.textAlign = 'left';
   ctx.fillStyle = '#b4bfb9';
   ctx.font = 'bold 11px monospace';
-  ctx.fillText('ЧУВСТВИТЕЛЬНОСТЬ ЛАТР', 34, LAYOUT.settingLatrBtns[0].y - 14);
+  ctx.fillText(tr('ЧУВСТВИТЕЛЬНОСТЬ ЛАТР', 'LATR SENSITIVITY'), 34, LAYOUT.settingLatrBtns[0].y - 12);
 
   const latrOpts: Array<{ id: LatrSensitivityLevel; label: string }> = [
-    { id: 'low', label: 'НИЗКАЯ' },
-    { id: 'normal', label: 'НОРМА' },
-    { id: 'high', label: 'ВЫСОКАЯ' }
+    { id: 'low', label: tr('НИЗКАЯ', 'LOW') },
+    { id: 'normal', label: tr('НОРМА', 'NORMAL') },
+    { id: 'high', label: tr('ВЫСОКАЯ', 'HIGH') }
   ];
   latrOpts.forEach((opt, i) => {
     const active = s.latrSensitivity === opt.id;
@@ -1852,13 +2159,25 @@ function drawSettingsScreen(ctx: CanvasRenderingContext2D, ui: RenderUIState): v
   drawButton(
     ctx,
     LAYOUT.settingShakeBtn,
-    `ТРЯСКА ЭКРАНА: ${s.screenShakeEnabled ? 'ВКЛ' : 'ВЫКЛ'}`,
+    `${tr('ТРЯСКА ЭКРАНА', 'SCREEN SHAKE')}: ${s.screenShakeEnabled ? tr('ВКЛ', 'ON') : tr('ВЫКЛ', 'OFF')}`,
     s.screenShakeEnabled ? '#203324' : '#261d1d',
     s.screenShakeEnabled ? '#65d478' : '#b86a63',
-    14
+    13.5
   );
 
-  const backLabel = ui.settingsReturnMode === 'paused' ? 'НАЗАД К ПАУЗЕ' : 'НАЗАД В МЕНЮ';
+  drawButton(
+    ctx,
+    LAYOUT.settingLangBtn,
+    s.language === 'ru' ? 'ЯЗЫК: РУССКИЙ (RU)' : 'LANGUAGE: ENGLISH (EN)',
+    '#1b262b',
+    '#8ac4de',
+    13.5
+  );
+
+  const backLabel =
+    ui.settingsReturnMode === 'paused'
+      ? tr('НАЗАД К ПАУЗЕ', 'BACK TO PAUSE')
+      : tr('НАЗАД В МЕНЮ', 'BACK TO MENU');
   drawButton(ctx, LAYOUT.backBtn, backLabel, '#243033', '#d4e0db', 15);
   ctx.restore();
 }
@@ -1966,37 +2285,46 @@ function drawEndOverlay(ctx: CanvasRenderingContext2D, state: GameState): void {
   ctx.fillRect(0, 0, VIRTUAL_W, H);
 
   const cx = VIRTUAL_W / 2;
-  const cfg = getNightConfig(state.night);
+  const cfg = getActiveShiftConfig(state);
   const topY = LAYOUT.safeTop + 92;
   ctx.textAlign = 'center';
 
   if (state.mode === 'victory') {
     ctx.fillStyle = '#5be376';
     ctx.font = 'bold 28px monospace';
-    ctx.fillText(`НОЧЬ ${state.night} ПРОЙДЕНА`, cx, topY);
+    ctx.fillText(tr(`НОЧЬ ${state.night} ПРОЙДЕНА`, `NIGHT ${state.night} CLEARED`), cx, topY);
 
     ctx.fillStyle = '#d9cfa8';
     ctx.font = 'bold 13px monospace';
-    ctx.fillText('06:00 · СЕТЬ УДЕРЖАНА ДО ПЕРЕСМЕНКИ', cx, topY + 32);
+    ctx.fillText(tr('06:00 · СЕТЬ УДЕРЖАНА ДО ПЕРЕСМЕНКИ', '06:00 · GRID HELD UNTIL RELIEF'), cx, topY + 32);
 
     const planPct = Math.round(getPlanProgress(state) * 100);
     ctx.fillStyle = '#b9c4bc';
     ctx.font = '12.5px monospace';
-    ctx.fillText(`План питания: ${planPct}% · Событий: ${state.eventsCompleted}`, cx, topY + 76);
-    ctx.fillText(`Осталось пробок: ${state.spareFuses} · Щит: ${state.integrity}/3`, cx, topY + 100);
+    ctx.fillText(
+      `${tr('План питания', 'Power Plan')}: ${planPct}% · ${tr('Событий', 'Events')}: ${state.eventsCompleted}`,
+      cx,
+      topY + 76
+    );
+    ctx.fillText(
+      `${tr('Осталось пробок', 'Fuses left')}: ${state.spareFuses} · ${tr('Защита', 'Shield')}: ${state.integrity}/3`,
+      cx,
+      topY + 100
+    );
 
     ctx.fillStyle = '#111716';
     roundRect(ctx, 22, topY + 132, VIRTUAL_W - 44, 196, 6);
     ctx.fill();
     drawBevelBox(ctx, 22, topY + 132, VIRTUAL_W - 44, 196, 6, true);
 
+    const radio = getLocalizedRadio(cfg);
     ctx.fillStyle = '#7ea38e';
     ctx.font = 'bold 10.5px monospace';
-    ctx.fillText(cfg.radioTitle, cx, topY + 162);
+    ctx.fillText(radio.title, cx, topY + 162);
 
     ctx.fillStyle = '#d1dad2';
     ctx.font = '12px monospace';
-    cfg.radioLog.forEach((line, i) => {
+    radio.lines.forEach((line, i) => {
       ctx.fillText(line, cx, topY + 198 + i * 24);
     });
 
@@ -2004,22 +2332,27 @@ function drawEndOverlay(ctx: CanvasRenderingContext2D, state: GameState): void {
     drawButton(
       ctx,
       LAYOUT.overlayPrimaryBtn,
-      hasNext ? `СЛЕДУЮЩАЯ: НОЧЬ ${state.night + 1}` : 'ПОВТОРИТЬ НОЧЬ 7',
+      hasNext
+        ? tr(`СЛЕДУЮЩАЯ: НОЧЬ ${state.night + 1}`, `NEXT: NIGHT ${state.night + 1}`)
+        : tr('ПОВТОРИТЬ НОЧЬ 7', 'REPLAY NIGHT 7'),
       '#397342',
       '#e3f5e5',
       15
     );
-    drawButton(ctx, LAYOUT.overlayMenuBtn, 'В ГЛАВНОЕ МЕНЮ', '#20292b', '#c2d0ca', 14);
+    drawButton(ctx, LAYOUT.overlayMenuBtn, tr('В ГЛАВНОЕ МЕНЮ', 'MAIN MENU'), '#20292b', '#c2d0ca', 14);
   } else {
     ctx.fillStyle = '#e04f35';
     ctx.font = 'bold 28px monospace';
-    ctx.fillText(state.failTitle || 'БЛЭКАУТ', cx, topY + 50);
+    ctx.fillText(state.failTitle || tr('БЛЭКАУТ', 'BLACKOUT'), cx, topY + 50);
 
     ctx.fillStyle = '#c48a3b';
     ctx.font = 'bold 13px monospace';
-    ctx.fillText(`НОЧЬ ${state.night}: ${cfg.title}`, cx, topY + 84);
+    ctx.fillText(
+      `${state.runMode === 'endless' ? tr('ВАХТА #', 'SHIFT #') : tr('НОЧЬ ', 'NIGHT ')}${state.night}: ${getLocalizedNightTitle(cfg)}`,
+      cx,
+      topY + 84
+    );
 
-    // Recessed report card behind Game Over details so background text never clashes
     ctx.fillStyle = '#121617';
     roundRect(ctx, 24, topY + 112, VIRTUAL_W - 48, 174, 6);
     ctx.fill();
@@ -2032,7 +2365,7 @@ function drawEndOverlay(ctx: CanvasRenderingContext2D, state: GameState): void {
     ctx.fillStyle = '#9aa8a1';
     ctx.font = 'bold 12px monospace';
     ctx.fillText(
-      `Время: ${formatShiftClock(state.elapsed, state.shiftDuration)} · План: ${Math.round(getPlanProgress(state) * 100)}%`,
+      `${tr('Время', 'Time')}: ${formatShiftClock(state.elapsed, state.shiftDuration)} · ${tr('План', 'Plan')}: ${Math.round(getPlanProgress(state) * 100)}%`,
       cx,
       topY + 258
     );
@@ -2040,12 +2373,14 @@ function drawEndOverlay(ctx: CanvasRenderingContext2D, state: GameState): void {
     drawButton(
       ctx,
       LAYOUT.overlayPrimaryBtn,
-      `ПОВТОРИТЬ НОЧЬ ${state.night}`,
+      state.runMode === 'endless'
+        ? tr('НОВАЯ БЕСКОНЕЧНАЯ ВАХТА', 'NEW ENDLESS RUN')
+        : tr(`ПОВТОРИТЬ НОЧЬ ${state.night}`, `RETRY NIGHT ${state.night}`),
       '#a8342a',
       '#ffe5e0',
-      15
+      14.5
     );
-    drawButton(ctx, LAYOUT.overlayMenuBtn, 'В ГЛАВНОЕ МЕНЮ', '#20292b', '#c2d0ca', 14);
+    drawButton(ctx, LAYOUT.overlayMenuBtn, tr('В ГЛАВНОЕ МЕНЮ', 'MAIN MENU'), '#20292b', '#c2d0ca', 14);
   }
 
   ctx.restore();

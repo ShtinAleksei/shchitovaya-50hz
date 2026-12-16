@@ -37,6 +37,7 @@ export interface DynamicLayout {
   dischargeBtn: Rect;
 
   menuPlayBtn: Rect;
+  menuEndlessBtn: Rect;
   menuHowToBtn: Rect;
   menuSettingsBtn: Rect;
   menuDevBtn: Rect;
@@ -51,6 +52,9 @@ export interface DynamicLayout {
   settingHapticsBtn: Rect;
   settingLatrBtns: [Rect, Rect, Rect];
   settingShakeBtn: Rect;
+  settingLangBtn: Rect;
+
+  supplyCards: [Rect, Rect, Rect];
 
   backBtn: Rect;
   devNightCards: Rect[];
@@ -64,24 +68,19 @@ export function buildLayout(virtualH: number, safeTop: number, safeBottom: numbe
   const topPad = Math.max(8, safeTop);
   const botPad = Math.max(6, safeBottom);
 
-  // Bottom tray pinned neatly above safe bottom area
   const bottomTrayH = 148;
   const bottomTrayY = h - botPad - bottomTrayH - 4;
 
-  // Top corridor expands naturally from y = 0 (behind camera notch!) down to ticker
   const minCorridorH = Math.max(108, topPad + 98);
   const tickerH = 24;
-  // Available vertical space for center steel cabinet
   const idealCabinetH = 516;
   const extraSpace = h - botPad - bottomTrayH - 12 - tickerH - minCorridorH - idealCabinetH;
 
-  // Distribute extra vertical space smoothly between corridor & cabinet so there are ZERO black bars!
   const corridorH = minCorridorH + Math.max(0, Math.round(extraSpace * 0.42));
   const tickerY = corridorH;
   const cabinetY = tickerY + tickerH + 4;
   const cabinetH = Math.max(460, bottomTrayY - cabinetY - 6);
 
-  // Inside cabinet: proportionally place gauges, fuses/LATR, and consumers
   const gaugeY = cabinetY + 62;
   const fuseSectionY = cabinetY + 148;
   const fuseH = 88;
@@ -90,20 +89,20 @@ export function buildLayout(virtualH: number, safeTop: number, safeBottom: numbe
   const consumerTop = fuseSectionY + fuseH + 46;
   const consumerH = Math.max(166, cabinetY + cabinetH - consumerTop - 12);
 
-  // HUD inside corridor stays strictly below camera notch (topPad)
   const hudTop = topPad + 6;
-
-  // Menu & overlays centered vertically in the safe screen area
   const safeMidY = topPad + (h - topPad - botPad) / 2;
-  const menuTopBase = Math.max(topPad + 360, safeMidY + 12);
+
+  const menuTopBase = Math.max(topPad + 332, safeMidY - 12);
   const pauseBase = Math.max(topPad + 240, safeMidY - 100);
-  const settingsTop = Math.max(topPad + 140, safeMidY - 240);
-  const backY = h - botPad - 70;
+  const settingsTop = Math.max(topPad + 128, safeMidY - 255);
+  const backY = h - botPad - 68;
 
   const devStartY = topPad + 86;
   const devAvail = Math.max(460, backY - devStartY - 16);
   const devStep = Math.floor(devAvail / 7);
   const devCardH = Math.max(58, devStep - 8);
+
+  const supplyStartY = Math.max(topPad + 188, safeMidY - 168);
 
   return {
     w,
@@ -145,27 +144,35 @@ export function buildLayout(virtualH: number, safeTop: number, safeBottom: numbe
     dynamoBtn: { x: 200, y: bottomTrayY + 10, w: 78, h: bottomTrayH - 20 },
     dischargeBtn: { x: 284, y: bottomTrayY + 10, w: 94, h: bottomTrayH - 20 },
 
-    menuPlayBtn: { x: 40, y: menuTopBase, w: 310, h: 64 },
-    menuHowToBtn: { x: 40, y: menuTopBase + 76, w: 310, h: 52 },
-    menuSettingsBtn: { x: 40, y: menuTopBase + 140, w: 310, h: 52 },
-    menuDevBtn: { x: 40, y: menuTopBase + 206, w: 310, h: 48 },
+    menuPlayBtn: { x: 38, y: menuTopBase, w: 314, h: 58 },
+    menuEndlessBtn: { x: 38, y: menuTopBase + 68, w: 314, h: 54 },
+    menuHowToBtn: { x: 38, y: menuTopBase + 132, w: 314, h: 48 },
+    menuSettingsBtn: { x: 38, y: menuTopBase + 190, w: 314, h: 48 },
+    menuDevBtn: { x: 38, y: menuTopBase + 248, w: 314, h: 44 },
 
     pauseResumeBtn: { x: 45, y: pauseBase, w: 300, h: 62 },
     pauseRestartBtn: { x: 45, y: pauseBase + 76, w: 300, h: 56 },
     pauseSettingsBtn: { x: 45, y: pauseBase + 146, w: 300, h: 56 },
     pauseMenuBtn: { x: 45, y: pauseBase + 216, w: 300, h: 56 },
 
-    settingMasterSlider: { x: 34, y: settingsTop, w: 322, h: 42 },
-    settingHumSlider: { x: 34, y: settingsTop + 98, w: 322, h: 42 },
-    settingHapticsBtn: { x: 34, y: settingsTop + 178, w: 322, h: 56 },
+    settingMasterSlider: { x: 34, y: settingsTop, w: 322, h: 40 },
+    settingHumSlider: { x: 34, y: settingsTop + 88, w: 322, h: 40 },
+    settingHapticsBtn: { x: 34, y: settingsTop + 162, w: 322, h: 50 },
     settingLatrBtns: [
-      { x: 34, y: settingsTop + 286, w: 100, h: 48 },
-      { x: 145, y: settingsTop + 286, w: 100, h: 48 },
-      { x: 256, y: settingsTop + 286, w: 100, h: 48 }
+      { x: 34, y: settingsTop + 260, w: 100, h: 46 },
+      { x: 145, y: settingsTop + 260, w: 100, h: 46 },
+      { x: 256, y: settingsTop + 260, w: 100, h: 46 }
     ],
-    settingShakeBtn: { x: 34, y: settingsTop + 362, w: 322, h: 56 },
+    settingShakeBtn: { x: 34, y: settingsTop + 328, w: 322, h: 50 },
+    settingLangBtn: { x: 34, y: settingsTop + 392, w: 322, h: 50 },
 
-    backBtn: { x: 50, y: backY, w: 290, h: 56 },
+    supplyCards: [
+      { x: 26, y: supplyStartY, w: w - 52, h: 104 },
+      { x: 26, y: supplyStartY + 118, w: w - 52, h: 104 },
+      { x: 26, y: supplyStartY + 236, w: w - 52, h: 104 }
+    ],
+
+    backBtn: { x: 50, y: backY, w: 290, h: 54 },
 
     devNightCards: Array.from({ length: 7 }, (_, i) => ({
       x: 20,
@@ -174,8 +181,8 @@ export function buildLayout(virtualH: number, safeTop: number, safeBottom: numbe
       h: devCardH
     })),
 
-    overlayPrimaryBtn: { x: 48, y: backY - 76, w: 294, h: 60 },
-    overlayMenuBtn: { x: 48, y: backY, w: 294, h: 52 }
+    overlayPrimaryBtn: { x: 48, y: backY - 74, w: 294, h: 58 },
+    overlayMenuBtn: { x: 48, y: backY, w: 294, h: 50 }
   };
 }
 
