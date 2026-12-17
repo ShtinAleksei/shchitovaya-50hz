@@ -57,7 +57,7 @@ export const NIGHTS: NightConfig[] = [
       { id: 'vent', label: 'РЕЗЕРВ', shortLabel: 'ОТКЛ.', phaseIndex: 1, loadAmps: 0, quotaTarget: 0, disabled: true },
       { id: 'server', label: 'СЕРВЕР', shortLabel: 'СЕРВЕР', phaseIndex: 2, loadAmps: 1.15, quotaTarget: 110 }
     ],
-    allowedEvents: ['lurker', 'resonance', 'supply_request'],
+    allowedEvents: ['lurker', 'resonance', 'supply_request', 'calm_window'],
     eventIntervalMin: 20,
     eventIntervalMax: 28,
     surgeInterval: 34,
@@ -98,7 +98,7 @@ export const NIGHTS: NightConfig[] = [
       { id: 'vent', label: 'ВЕНТИЛ.', shortLabel: 'ВЕНТ.', phaseIndex: 1, loadAmps: 0.9, quotaTarget: 90 },
       { id: 'server', label: 'СЕРВЕР', shortLabel: 'СЕРВЕР', phaseIndex: 2, loadAmps: 1.15, quotaTarget: 100 }
     ],
-    allowedEvents: ['lurker', 'resonance', 'supply_request', 'arc_fault'],
+    allowedEvents: ['lurker', 'resonance', 'supply_request', 'arc_fault', 'calm_window'],
     eventIntervalMin: 18,
     eventIntervalMax: 26,
     surgeInterval: 32,
@@ -139,7 +139,7 @@ export const NIGHTS: NightConfig[] = [
       { id: 'vent', label: 'ВЕНТИЛ.', shortLabel: 'ВЕНТ.', phaseIndex: 1, loadAmps: 0.9, quotaTarget: 90 },
       { id: 'server', label: 'СЕРВЕР', shortLabel: 'СЕРВЕР', phaseIndex: 2, loadAmps: 1.2, quotaTarget: 100 }
     ],
-    allowedEvents: ['lurker', 'lamp_fail', 'arc_fault', 'supply_request', 'resonance'],
+    allowedEvents: ['lurker', 'lamp_fail', 'arc_fault', 'supply_request', 'resonance', 'calm_window'],
     eventIntervalMin: 16,
     eventIntervalMax: 23,
     surgeInterval: 30,
@@ -180,7 +180,7 @@ export const NIGHTS: NightConfig[] = [
       { id: 'vent', label: 'ВЕНТИЛ.', shortLabel: 'ВЕНТ.', phaseIndex: 1, loadAmps: 0.95, quotaTarget: 90 },
       { id: 'server', label: 'СЕРВЕР', shortLabel: 'СЕРВЕР', phaseIndex: 2, loadAmps: 1.25, quotaTarget: 100 }
     ],
-    allowedEvents: ['resonance', 'arc_fault', 'lurker', 'supply_request', 'lamp_fail'],
+    allowedEvents: ['resonance', 'arc_fault', 'lurker', 'supply_request', 'lamp_fail', 'calm_window'],
     eventIntervalMin: 15,
     eventIntervalMax: 21,
     surgeInterval: 25,
@@ -221,7 +221,7 @@ export const NIGHTS: NightConfig[] = [
       { id: 'vent', label: 'ВЕНТИЛ.', shortLabel: 'ВЕНТ.', phaseIndex: 1, loadAmps: 0.95, quotaTarget: 90 },
       { id: 'server', label: 'СВЯЗЬ', shortLabel: 'СВЯЗЬ', phaseIndex: 2, loadAmps: 1.4, quotaTarget: 108 }
     ],
-    allowedEvents: ['lurker', 'resonance', 'arc_fault', 'supply_request', 'lamp_fail'],
+    allowedEvents: ['lurker', 'resonance', 'arc_fault', 'supply_request', 'lamp_fail', 'calm_window'],
     eventIntervalMin: 14,
     eventIntervalMax: 20,
     surgeInterval: 24,
@@ -262,7 +262,7 @@ export const NIGHTS: NightConfig[] = [
       { id: 'vent', label: 'ВЕНТИЛ.', shortLabel: 'ВЕНТ.', phaseIndex: 1, loadAmps: 1.0, quotaTarget: 88 },
       { id: 'server', label: 'СВЯЗЬ', shortLabel: 'СВЯЗЬ', phaseIndex: 2, loadAmps: 1.35, quotaTarget: 102 }
     ],
-    allowedEvents: ['arc_fault', 'resonance', 'lurker', 'lamp_fail', 'supply_request'],
+    allowedEvents: ['arc_fault', 'resonance', 'lurker', 'lamp_fail', 'supply_request', 'calm_window'],
     eventIntervalMin: 13,
     eventIntervalMax: 19,
     surgeInterval: 22,

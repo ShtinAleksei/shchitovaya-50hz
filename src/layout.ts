@@ -55,6 +55,7 @@ export interface DynamicLayout {
   settingLangBtn: Rect;
 
   supplyCards: [Rect, Rect, Rect];
+  tutorialSkipBtn: Rect;
 
   backBtn: Rect;
   devNightCards: Rect[];
@@ -171,6 +172,7 @@ export function buildLayout(virtualH: number, safeTop: number, safeBottom: numbe
       { x: 26, y: supplyStartY + 118, w: w - 52, h: 104 },
       { x: 26, y: supplyStartY + 236, w: w - 52, h: 104 }
     ],
+    tutorialSkipBtn: { x: w - 102, y: tickerY + tickerH + 8, w: 92, h: 24 },
 
     backBtn: { x: 50, y: backY, w: 290, h: 54 },
 

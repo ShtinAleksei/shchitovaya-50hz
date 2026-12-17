@@ -6,7 +6,7 @@ import {
   getNightConfig,
   NIGHTS
 } from './config';
-import { formatShiftClock, getActiveShiftConfig, getPlanProgress } from './gameState';
+import { computeShiftRank, formatShiftClock, getActiveShiftConfig, getPlanProgress } from './gameState';
 import { consumerLabel, fuseLabel, getLanguage, tr } from './i18n';
 import { LAYOUT, rectCenter, VIRTUAL_W, type Circle, type Rect } from './layout';
 import { drawBevelBox, drawSlottedScrew, getTextures } from './textures';
@@ -604,7 +604,14 @@ function drawTicker(ctx: CanvasRenderingContext2D, state: GameState): void {
   const t = LAYOUT.ticker;
   const ev = state.activeEvent;
 
-  ctx.fillStyle = state.silenceActive ? '#0d1c24' : ev ? '#1f180e' : '#0f1314';
+  const isCalmWindow = ev?.kind === 'calm_window';
+  ctx.fillStyle = state.silenceActive
+    ? '#0d1c24'
+    : isCalmWindow
+      ? '#102419'
+      : ev
+        ? '#1f180e'
+        : '#0f1314';
   roundRect(ctx, t.x, t.y, t.w, t.h, 3);
   ctx.fill();
 
@@ -614,22 +621,23 @@ function drawTicker(ctx: CanvasRenderingContext2D, state: GameState): void {
     ctx.fillRect(t.x + 1, t.y + 1, (t.w - 2) * rem, t.h - 2);
   } else if (ev) {
     if (ev.progress > 0) {
-      ctx.fillStyle = 'rgba(72, 175, 92, 0.34)';
+      ctx.fillStyle = isCalmWindow ? 'rgba(82, 214, 118, 0.32)' : 'rgba(72, 175, 92, 0.34)';
       ctx.fillRect(t.x + 1, t.y + 1, (t.w - 2) * Math.min(1, ev.progress), t.h - 4);
     }
     const timePct = Math.max(0, ev.timeLeft / ev.duration);
-    ctx.fillStyle = timePct < 0.3 ? '#e04f35' : '#e0aa42';
+    ctx.fillStyle = isCalmWindow ? '#68e388' : timePct < 0.3 ? '#e04f35' : '#e0aa42';
     ctx.fillRect(t.x + 1, t.y + t.h - 3, (t.w - 2) * timePct, 2);
   }
 
   drawBevelBox(ctx, t.x, t.y, t.w, t.h, 3, true);
   if (state.silenceActive || ev) {
-    ctx.strokeStyle = state.silenceActive ? '#5bb7d9' : '#d9a441';
+    ctx.strokeStyle = state.silenceActive ? '#5bb7d9' : isCalmWindow ? '#5de07d' : '#d9a441';
     ctx.lineWidth = 1.2;
     roundRect(ctx, t.x, t.y, t.w, t.h, 3);
     ctx.stroke();
   }
 
+  const ideal50 = state.syncStreak >= 4.0;
   const isWhisper = !state.silenceActive && !ev && state.whisperTimer > 0;
   const text = state.silenceActive
     ? tr(
@@ -644,26 +652,32 @@ function drawTicker(ctx: CanvasRenderingContext2D, state: GameState): void {
           ? state.statusMessage
           : state.holdPhase
             ? tr('ПЛАН 100% · УДЕРЖАНИЕ ДО 06:00 (ЧАСЫ ×1.8)', '100% PLAN · HOLD UNTIL 06:00 (CLOCK ×1.8)')
-            : state.dynamoCharge >= 0.55
-              ? tr('ЛУЧ ФОНАРЯ СДЕРЖИВАЕТ ТЕНЬ И ТЕМНОТУ', 'FLASHLIGHT BEAM HOLDS BACK SHADOW')
-              : state.inSync50Hz
-                ? tr('50 Гц СИНХР. (+15% ПЛАН) · ДЕРЖИ ДО 06:00', '50 Hz SYNC (+15% PLAN) · HOLD TO 06:00')
-                : tr('ПОДСТРОЙ ЛАТР НА 50 Гц · БЕРЕГИ ПРОБКИ', 'DIAL LATR TO 50 Hz · WATCH FUSES');
+            : ideal50
+              ? tr('★ ИДЕАЛ 50.0 Гц (×1.35 ПЛАН · ОХЛАЖДЕНИЕ ПРОБОК)', '★ IDEAL 50.0 Hz (×1.35 PLAN · FUSES COOLING)')
+              : state.dynamoCharge >= 0.55
+                ? tr('ЛУЧ ФОНАРЯ СДЕРЖИВАЕТ ТЕНЬ И ТЕМНОТУ', 'FLASHLIGHT BEAM HOLDS BACK SHADOW')
+                : state.inSync50Hz
+                  ? tr('50 Гц СИНХР. (+15% ПЛАН) · ДЕРЖИ ДО 06:00', '50 Hz SYNC (+15% PLAN) · HOLD TO 06:00')
+                  : tr('ПОДСТРОЙ ЛАТР НА 50 Гц · БЕРЕГИ ПРОБКИ', 'DIAL LATR TO 50 Hz · WATCH FUSES');
 
   ctx.save();
   ctx.fillStyle = state.silenceActive
     ? '#b5f0ff'
-    : ev
-      ? '#f7d582'
-      : isWhisper
-        ? '#e87878'
-        : state.statusMessageTimer > 0
-          ? '#ebd086'
-          : state.dynamoCharge >= 0.55
-            ? '#f5dc78'
-            : state.inSync50Hz
-              ? '#82d48f'
-              : '#8c9992';
+    : isCalmWindow
+      ? '#9cffb3'
+      : ev
+        ? '#f7d582'
+        : isWhisper
+          ? '#e87878'
+          : ideal50
+            ? '#7dff9a'
+            : state.statusMessageTimer > 0
+              ? '#ebd086'
+              : state.dynamoCharge >= 0.55
+                ? '#f5dc78'
+                : state.inSync50Hz
+                  ? '#82d48f'
+                  : '#8c9992';
   ctx.font = 'bold 9.5px monospace';
   ctx.textAlign = 'center';
   ctx.fillText(text.slice(0, 58), t.x + t.w / 2, t.y + 15);
@@ -952,6 +966,20 @@ function drawGlassCracks(ctx: CanvasRenderingContext2D, g: Circle, seed: number)
 function drawTutorialHint(ctx: CanvasRenderingContext2D, state: GameState): void {
   const pulse = 0.55 + Math.sin(state.elapsed * 9) * 0.45;
   ctx.save();
+
+  // Radio instructor dialogue badge + Skip button cleanly at top of cabinet
+  const skip = LAYOUT.tutorialSkipBtn;
+  ctx.fillStyle = 'rgba(14, 20, 20, 0.94)';
+  roundRect(ctx, skip.x, skip.y, skip.w, skip.h, 4);
+  ctx.fill();
+  ctx.strokeStyle = '#6c7d76';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.fillStyle = '#c8d6ce';
+  ctx.font = 'bold 9px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(tr('ПРОПУСТИТЬ ✕', 'SKIP ✕'), skip.x + skip.w / 2, skip.y + 15);
+
   ctx.strokeStyle = `rgba(255, 220, 95, ${pulse})`;
   ctx.lineWidth = 3;
 
@@ -959,14 +987,17 @@ function drawTutorialHint(ctx: CanvasRenderingContext2D, state: GameState): void
   let label = '';
   if (state.tutorialStep === 'flip_switch') {
     targetRect = LAYOUT.consumers[0];
-    label = tr('ВКЛЮЧИ ↑', 'TURN ON ↑');
+    label = tr('1/5: ВКЛЮЧИ НАСОС ↑', '1/5: FLIP PUMP ON ↑');
+  } else if (state.tutorialStep === 'tune_latr') {
+    const l = LAYOUT.latr;
+    targetRect = { x: l.x - l.r - 4, y: l.y - l.r - 4, w: (l.r + 4) * 2, h: (l.r + 4) * 2 };
+    label = tr('2/5: КРУТИ ДО 50 Гц ↻', '2/5: DIAL TO 50 Hz ↻');
   } else if (state.tutorialStep === 'pull_fuse') {
     targetRect = LAYOUT.fuses[0];
-    label = tr('ТАП ВЫНУТЬ', 'TAP TO PULL');
+    label = tr('3/5: ТАП ВЫДЕРНУТЬ', '3/5: TAP TO PULL');
   } else if (state.tutorialStep === 'insert_fuse') {
     targetRect = LAYOUT.spareTray;
-    label = tr('ТЯНИ В Ф1 ↑', 'DRAG TO F1 ↑');
-    // Animated guide arrow from spare tray to F1
+    label = tr('3/5: ТЯНИ В Ф1 ↑', '3/5: DRAG TO F1 ↑');
     const from = rectCenter(LAYOUT.spareTray);
     const to = rectCenter(LAYOUT.fuses[0]);
     ctx.setLineDash([7, 5]);
@@ -975,18 +1006,27 @@ function drawTutorialHint(ctx: CanvasRenderingContext2D, state: GameState): void
     ctx.lineTo(to.x, to.y + 34);
     ctx.stroke();
     ctx.setLineDash([]);
+  } else if (state.tutorialStep === 'pump_dynamo') {
+    targetRect = LAYOUT.dynamoBtn;
+    label = tr('4/5: ЖМИ ФОНАРЬ!', '4/5: PUMP LIGHT!');
   } else if (state.tutorialStep === 'silence_drop' && state.silenceActive) {
     targetRect = LAYOUT.dischargeBtn;
-    label = tr('ЖМИ СБРОС!', 'HIT DROP!');
+    label = tr('5/5: ЖМИ СБРОС!', '5/5: HIT DROP!');
   }
 
   if (targetRect) {
     roundRect(ctx, targetRect.x - 3, targetRect.y - 3, targetRect.w + 6, targetRect.h + 6, 8);
     ctx.stroke();
+
+    const bx = Math.max(76, Math.min(VIRTUAL_W - 76, targetRect.x + targetRect.w / 2));
+    const by = targetRect.y - 10;
+    ctx.fillStyle = 'rgba(10, 14, 13, 0.92)';
+    roundRect(ctx, bx - 72, by - 14, 144, 18, 4);
+    ctx.fill();
     ctx.fillStyle = '#ffe078';
-    ctx.font = 'bold 10px monospace';
+    ctx.font = 'bold 9.5px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(label, targetRect.x + targetRect.w / 2, targetRect.y - 8);
+    ctx.fillText(label, bx, by - 2);
   }
   ctx.restore();
 }
@@ -1101,8 +1141,14 @@ function drawFuseSocket(
     ctx.stroke();
 
     ctx.fillStyle = h > 0.65 ? '#ff5533' : '#eb9e52';
-    ctx.font = 'bold 8px monospace';
-    ctx.fillText(`${tr('ЖУЧОК', 'WIRE')} ${Math.round(h * 100)}%`, cx, r.y + 83);
+    ctx.font = 'bold 7.5px monospace';
+    ctx.fillText(
+      h > 0.35
+        ? `${tr('ЖУЧ', 'WIRE')} ${Math.round(h * 100)}% ↑`
+        : `${tr('ЖУЧОК', 'WIRE')} ${Math.round(h * 100)}%`,
+      cx,
+      r.y + 83
+    );
   }
   ctx.restore();
 }
@@ -1748,12 +1794,13 @@ function drawSilenceVignette(ctx: CanvasRenderingContext2D, state: GameState): v
 function drawMainMenu(ctx: CanvasRenderingContext2D, ui: RenderUIState): void {
   const H = LAYOUT.h;
   ctx.save();
-  ctx.fillStyle = 'rgba(6, 8, 9, 0.96)';
+  // Solid crisp dark backdrop (eliminates frosted-glass haze from background bleed)
+  ctx.fillStyle = 'rgba(7, 9, 10, 0.985)';
   ctx.fillRect(0, 0, VIRTUAL_W, H);
 
-  const cx = VIRTUAL_W / 2;
+  const cx = Math.round(VIRTUAL_W / 2);
   const curCfg = getNightConfig(ui.unlockedNight);
-  const topY = Math.max(LAYOUT.safeTop + 26, LAYOUT.menuPlayBtn.y - 290);
+  const topY = Math.round(Math.max(LAYOUT.safeTop + 26, LAYOUT.menuPlayBtn.y - 290));
 
   const emblem: Circle = { x: cx, y: topY + 78, r: 50 };
   drawStaticGaugeFace(ctx, emblem, tr('УЗЕЛ-7', 'NODE-7'), tr('Гц', 'Hz'), [
@@ -2299,16 +2346,35 @@ function drawEndOverlay(ctx: CanvasRenderingContext2D, state: GameState): void {
     ctx.fillText(tr('06:00 · СЕТЬ УДЕРЖАНА ДО ПЕРЕСМЕНКИ', '06:00 · GRID HELD UNTIL RELIEF'), cx, topY + 32);
 
     const planPct = Math.round(getPlanProgress(state) * 100);
+    const rank = computeShiftRank(state);
+    const rankColor =
+      rank === 'S' ? '#ffd85e' : rank === 'A' ? '#68e388' : rank === 'B' ? '#7cc7e8' : '#c9b89c';
+
+    // Crisp Soviet Rank Stamp on right side of Victory header
+    ctx.save();
+    ctx.translate(VIRTUAL_W - 58, topY + 72);
+    ctx.rotate(-0.14);
+    ctx.strokeStyle = rankColor;
+    ctx.lineWidth = 2.4;
+    roundRect(ctx, -28, -24, 56, 48, 5);
+    ctx.stroke();
+    ctx.fillStyle = rankColor;
+    ctx.font = 'bold 8px monospace';
+    ctx.fillText(tr('РАНГ', 'RANK'), 0, -9);
+    ctx.font = 'bold 26px monospace';
+    ctx.fillText(rank, 0, 17);
+    ctx.restore();
+
     ctx.fillStyle = '#b9c4bc';
     ctx.font = '12.5px monospace';
     ctx.fillText(
       `${tr('План питания', 'Power Plan')}: ${planPct}% · ${tr('Событий', 'Events')}: ${state.eventsCompleted}`,
-      cx,
+      cx - 18,
       topY + 76
     );
     ctx.fillText(
       `${tr('Осталось пробок', 'Fuses left')}: ${state.spareFuses} · ${tr('Защита', 'Shield')}: ${state.integrity}/3`,
-      cx,
+      cx - 18,
       topY + 100
     );
 
@@ -2407,7 +2473,7 @@ function drawButton(
   ctx.fillStyle = '#f2f6f0';
   ctx.font = `bold ${fontSize}px monospace`;
   ctx.textAlign = 'center';
-  ctx.fillText(label, r.x + r.w / 2, r.y + r.h / 2 + fontSize * 0.35);
+  ctx.fillText(label, Math.round(r.x + r.w / 2), Math.round(r.y + r.h / 2 + fontSize * 0.35));
   ctx.restore();
 }
 

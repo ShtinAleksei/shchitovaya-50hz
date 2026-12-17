@@ -31,7 +31,8 @@ export type RandomEventKind =
   | 'resonance'
   | 'supply_request'
   | 'arc_fault'
-  | 'lamp_fail';
+  | 'lamp_fail'
+  | 'calm_window';
 
 export type UpgradeId =
   | 'ceramic_fuses'
@@ -112,8 +113,10 @@ export interface SmokeParticle {
 export type TutorialStep =
   | 'none'
   | 'flip_switch'
+  | 'tune_latr'
   | 'pull_fuse'
   | 'insert_fuse'
+  | 'pump_dynamo'
   | 'silence_drop'
   | 'done';
 
@@ -160,6 +163,7 @@ export interface GameState {
   voltage: number;
   frequency: number;
   inSync50Hz: boolean;
+  syncStreak: number; // seconds held in 49.5..50.5 Hz -> >= 4s = IDEAL 50.0 Hz!
   boreholeDrift: number;
   boreholeDriftTarget: number;
   driftChangeTimer: number;

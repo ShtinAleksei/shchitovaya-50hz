@@ -8,6 +8,7 @@ import {
   pullBlownFuse,
   pumpDynamo,
   setConsumerSwitch,
+  skipTutorial,
   stepGame,
   toggleConsumer,
   triggerGroundDischarge
@@ -204,7 +205,7 @@ function resizeCanvas(): void {
   setLayout(buildLayout(virtualH, safeTopVirtual, safeBottomVirtual));
   fuseCenters = getFuseCenters();
 
-  currentDpr = Math.min(window.devicePixelRatio || 1, 2.0);
+  currentDpr = Math.min(window.devicePixelRatio || 1, 3.0);
   canvas.style.width = `${Math.round(cssW)}px`;
   canvas.style.height = `${Math.round(cssH)}px`;
   canvas.width = Math.round(VIRTUAL_W * currentDpr);
@@ -227,7 +228,7 @@ function onPointerDown(e: PointerEvent): void {
 
   const p = toVirtual(e);
 
-  // Playing top-right Mute & Pause buttons
+  // Playing top-right Mute, Pause & Tutorial Skip buttons
   if (state.mode === 'playing') {
     if (pointInRect(p.x, p.y, LAYOUT.muteBtn)) {
       ui.muted = !ui.muted;
@@ -237,6 +238,15 @@ function onPointerDown(e: PointerEvent): void {
     if (pointInRect(p.x, p.y, LAYOUT.inGamePauseBtn)) {
       state.mode = 'paused';
       ui.dragTool = 'none';
+      haptic.latrTick();
+      return;
+    }
+    if (
+      state.tutorialStep !== 'none' &&
+      state.tutorialStep !== 'done' &&
+      pointInRect(p.x, p.y, LAYOUT.tutorialSkipBtn)
+    ) {
+      skipTutorial(state);
       haptic.latrTick();
       return;
     }

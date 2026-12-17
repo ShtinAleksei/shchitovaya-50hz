@@ -43,6 +43,52 @@ export function markTutorialDone(): void {
   }
 }
 
+export function resetTutorialDone(): void {
+  try {
+    localStorage.removeItem(STORAGE_KEY_TUTORIAL);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function skipTutorial(state: GameState): void {
+  if (state.tutorialStep === 'none' || state.tutorialStep === 'done') return;
+  state.tutorialStep = 'done';
+  state.silenceActive = false;
+  state.silenceTimer = 0;
+  state.blackoutTimer = 0;
+  state.nextEventTimer = 14;
+  state.silenceCooldown = 22;
+  markTutorialDone();
+  setStatus(
+    state,
+    tr('ОБУЧЕНИЕ ПРОПУЩЕНО · УДАЧНОЙ СМЕНЫ ДО 06:00!', 'TUTORIAL SKIPPED · GOOD LUCK UNTIL 06:00!'),
+    2.6
+  );
+}
+
+export function computeShiftRank(state: GameState): 'S' | 'A' | 'B' | 'C' {
+  const plan = getPlanProgress(state);
+  let score = 0;
+  if (plan >= 0.99) score += 3;
+  else if (plan >= 0.92) score += 2;
+  else score += 1;
+
+  if (state.integrity === 3) score += 3;
+  else if (state.integrity === 2) score += 2;
+  else score += 1;
+
+  if (state.eventsCompleted >= 4) score += 2;
+  else if (state.eventsCompleted >= 2) score += 1;
+
+  if (state.spareFuses >= 2) score += 1;
+
+  if (score >= 8) return 'S';
+  if (score >= 6) return 'A';
+  if (score >= 4) return 'B';
+  return 'C';
+}
+
 export function createEmptyEvents(): GameEvents {
   return {
     switchFlip: false,
@@ -134,6 +180,7 @@ export function createInitialState(
     voltage: 220,
     frequency: 50.0,
     inSync50Hz: true,
+    syncStreak: 0,
     boreholeDrift: 0,
     boreholeDriftTarget: 0.55,
     driftChangeTimer: 6,
@@ -144,7 +191,7 @@ export function createInitialState(
     waveCount: 0,
 
     activeEvent: null,
-    nextEventTimer: shouldRunTutorial ? 46 : 14,
+    nextEventTimer: shouldRunTutorial ? 999 : 14,
     lastEventKind: null,
     eventsCompleted: 0,
 
@@ -157,7 +204,7 @@ export function createInitialState(
     silenceActive: false,
     silenceTimer: 0,
     silenceDuration: cfg.silenceWindow + mods.silenceWindowBonus,
-    silenceCooldown: shouldRunTutorial ? 45 : 22,
+    silenceCooldown: shouldRunTutorial ? 999 : 22,
     sabotageTimer: 10,
     reflectionAlpha: 0,
 
@@ -299,12 +346,14 @@ export function insertSpareFuse(state: GameState, fuseIndex: number): boolean {
   state.events.fuseInsert = true;
   const lbl = fuseLabel(f.id);
   if (state.tutorialStep === 'insert_fuse') {
-    state.tutorialStep = 'silence_drop';
+    state.tutorialStep = 'pump_dynamo';
     state.tutorialTimer = 0;
+    state.dynamoCharge = 0.08;
+    state.blackoutTimer = 14;
     setStatus(
       state,
-      tr('ПРОБКА НА МЕСТЕ! СКОРО ПРИДЕТ «ТИШИНА» – ГОТОВЬСЯ', 'FUSE INSTALLED! WATCH OUT FOR "SILENCE" SOON'),
-      3.5
+      tr('СВЕТ СЕЛ! ПОЖМИ ФОНАРЬ СНИЗУ, ЧТОБЫ ПРОБИТЬ ТЕМНОТУ', 'LIGHTS OUT! PUMP FLASHLIGHT BELOW TO SEE'),
+      4.5
     );
   } else {
     setStatus(state, tr(`${lbl}: НОВАЯ ПРОБКА В ГНЕЗДЕ`, `${lbl}: NEW FUSE INSTALLED`), 2.0);
@@ -382,11 +431,14 @@ export function triggerGroundDischarge(state: GameState, arcX: number, arcY: num
     state.events.silenceSurvive = true;
     if (state.tutorialStep === 'silence_drop') {
       state.tutorialStep = 'done';
+      state.nextEventTimer = 15;
+      state.silenceCooldown = 28;
+      state.blackoutTimer = 2.0;
       markTutorialDone();
       setStatus(
         state,
-        tr('ОБУЧЕНИЕ ПРОЙДЕНО! ТЕПЕРЬ ПРОДЕРЖИСЬ ДО 06:00', 'TUTORIAL COMPLETE! NOW SURVIVE UNTIL 06:00'),
-        3.6
+        tr('РАЦИЯ: КРАСАВА! ЕСЛИ ПРОБКИ КОНЧАТСЯ – ТЯНИ ЖУЧОК. ДЕРЖИСЬ ДО 06:00!', 'RADIO: NICE! USE COPPER JUMPER IF OUT OF FUSES. HOLD UNTIL 06:00!'),
+        4.2
       );
     } else {
       setStatus(
@@ -517,6 +569,15 @@ function spawnRandomEvent(state: GameState, shiftProgress: number): void {
       timeLeft: 8.0,
       progress: 0,
       targetPhase: phaseIdx
+    };
+  } else if (kind === 'calm_window') {
+    ev = {
+      kind: 'calm_window',
+      title: tr('ОКНО ПРОДУВКИ (10с)', 'PURGE WINDOW (10s)'),
+      hint: tr('ПРОБКИ НЕ ГРЕЮТСЯ! ВРУБАЙ ВСЁ НА ПОЛНУЮ!', 'ZERO OVERLOAD! FLIP ALL SWITCHES ON!'),
+      duration: 10.0,
+      timeLeft: 10.0,
+      progress: 0
     };
   } else {
     ev = {
@@ -696,6 +757,18 @@ function stepActiveEvent(
         );
       }
     }
+  } else if (ev.kind === 'calm_window') {
+    ev.progress = 1 - Math.max(0, ev.timeLeft / ev.duration);
+    if (ev.timeLeft <= 0) {
+      state.activeEvent = null;
+      state.eventsCompleted += 1;
+      state.events.eventSuccess = true;
+      setStatus(
+        state,
+        tr('ОКНО ПРОДУВКИ ЗАКРЫТО · СЛЕДИ ЗА ПЕРЕГРУЗОМ!', 'PURGE WINDOW CLOSED · WATCH FUSE LOAD!'),
+        2.6
+      );
+    }
   } else if (ev.kind === 'lamp_fail') {
     ev.progress = 1 - Math.max(0, ev.timeLeft / ev.duration);
     if (ev.timeLeft <= 0) {
@@ -722,8 +795,21 @@ function stepTutorial(
 
   if (state.tutorialStep === 'flip_switch') {
     const anyOn = state.consumers.some((c) => !c.disabled && c.switchOn);
-    if (anyOn && state.tutorialTimer >= 6.5) {
-      // Gently blow Fuse 0 as a guided lesson!
+    if (anyOn && state.tutorialTimer >= 1.8) {
+      state.boreholeDrift = -2.4;
+      state.boreholeDriftTarget = -2.4;
+      state.driftChangeTimer = 25;
+      state.tutorialStep = 'tune_latr';
+      state.tutorialTimer = 0;
+      state.events.priorityPing = true;
+      setStatus(
+        state,
+        tr('РАЦИЯ: ЧАСТОТА ПОПЛЫЛА! КРУТИ ЧЕРНЫЙ ДИСК ЛАТР К 50 Гц', 'RADIO: FREQ DRIFTING! DIAL THE LATR KNOB TO 50 Hz'),
+        5.0
+      );
+    }
+  } else if (state.tutorialStep === 'tune_latr') {
+    if (state.inSync50Hz && state.tutorialTimer >= 1.2) {
       const f0 = state.fuses[0];
       if (f0.status === 'ok') {
         f0.status = 'blown';
@@ -738,20 +824,32 @@ function stepTutorial(
       state.tutorialTimer = 0;
       setStatus(
         state,
-        tr('ПРОБКА СГОРЕЛА! ТАП ПО ГНЕЗДУ Ф1, ЧТОБЫ ВЫНУТЬ', 'FUSE BLEW! TAP SOCKET F1 TO PULL IT OUT'),
+        tr('РАЦИЯ: ПРОБКУ Ф1 ВЫБИЛО! ТАП ПО ГНЕЗДУ Ф1 ВЫДЕРНУТЬ', 'RADIO: FUSE F1 BLEW! TAP SOCKET F1 TO PULL IT OUT'),
         5.0
       );
     }
+  } else if (state.tutorialStep === 'pump_dynamo') {
+    if (state.dynamoCharge >= 0.58) {
+      state.blackoutTimer = 0;
+      state.tutorialStep = 'silence_drop';
+      state.tutorialTimer = 0;
+      state.events.eventSuccess = true;
+      setStatus(
+        state,
+        tr('РАЦИЯ: ОТЛИЧНЫЙ СВЕТ! СТОП... СЛЫШИШЬ? ГОТОВЬСЯ К ТИШИНЕ!', 'RADIO: GOOD BEAM! WAIT... HEAR THAT? GET READY!'),
+        3.5
+      );
+    }
   } else if (state.tutorialStep === 'silence_drop') {
-    if (!state.silenceActive && state.tutorialTimer >= 8.0) {
+    if (!state.silenceActive && state.tutorialTimer >= 3.2) {
       state.silenceActive = true;
-      state.silenceDuration = 3.2; // Generous first-time learning window!
-      state.silenceTimer = 3.2;
+      state.silenceDuration = 4.2;
+      state.silenceTimer = 4.2;
       state.events.silenceStart = true;
       setStatus(
         state,
-        tr('ТИШИНА! ЖМИ КРАСНУЮ КНОПКУ «СБРОС НА ЗЕМЛЮ»!', 'SILENCE! HIT THE RED "GROUND DROP" BUTTON!'),
-        3.5
+        tr('РАЦИЯ: ГУЛ ПРОПАЛ! ЖМИ КРАСНУЮ КНОПКУ «СБРОС НА ЗЕМЛЮ»!', 'RADIO: HUM STOPPED! HIT RED "GROUND DROP" NOW!'),
+        4.0
       );
     }
   }
@@ -870,12 +968,22 @@ export function stepGame(
   );
   const freqError = Math.abs(state.frequency - 50.0);
   state.inSync50Hz = freqError <= 1.05;
+  if (freqError <= 0.55) {
+    state.syncStreak = Math.min(8, state.syncStreak + dt);
+  } else {
+    state.syncStreak = Math.max(0, state.syncStreak - dt * 1.8);
+  }
+  const ideal50Hz = state.syncStreak >= 4.0;
 
   // Powered consumers & phase loads
   const phaseLoad = [0, 0, 0];
   let totalLoad = 0;
   let activeCount = 0;
-  const syncQuotaMult = state.inSync50Hz ? 1.15 + mods.syncQuotaBonus : 1.0;
+  const syncQuotaMult = ideal50Hz
+    ? 1.35 + mods.syncQuotaBonus
+    : state.inSync50Hz
+      ? 1.15 + mods.syncQuotaBonus
+      : 1.0;
 
   for (const c of state.consumers) {
     if (c.disabled) {
@@ -891,7 +999,11 @@ export function stepGame(
       totalLoad += c.loadAmps;
       activeCount += 1;
       const priorityMult = c.priorityTimer > 0 ? 1.35 : 1.0;
-      c.quotaDone = Math.min(c.quotaTarget, c.quotaDone + dt * syncQuotaMult * priorityMult);
+      const jumperBoost = fuse.status === 'jumper' && fuse.heat > 0.35 ? 1.25 : 1.0;
+      c.quotaDone = Math.min(
+        c.quotaTarget,
+        c.quotaDone + dt * syncQuotaMult * priorityMult * jumperBoost
+      );
     }
     if (c.priorityTimer > 0) {
       c.priorityTimer = Math.max(0, c.priorityTimer - dt);
@@ -910,20 +1022,22 @@ export function stepGame(
     stepActiveEvent(state, dt, fuseCoords);
   }
 
-  // Voltage
-  const targetVoltage =
-    220 +
-    state.surgeIntensity * 62 +
-    freqError * 11 +
-    Math.max(0, totalLoad - 2.2) * 14 +
-    (state.anomaly > 58 ? Math.sin(state.elapsed * 25) * (state.anomaly - 58) * 0.25 : 0);
+  // Voltage (calm_window pins voltage safely to 220V!)
+  const isCalmWindow = state.activeEvent?.kind === 'calm_window';
+  const targetVoltage = isCalmWindow
+    ? 220
+    : 220 +
+      state.surgeIntensity * 62 +
+      freqError * 11 +
+      Math.max(0, totalLoad - 2.2) * 14 +
+      (state.anomaly > 58 ? Math.sin(state.elapsed * 25) * (state.anomaly - 58) * 0.25 : 0);
   state.voltage += (targetVoltage - state.voltage) * Math.min(1, dt * 4.2);
   state.voltage = Math.max(140, Math.min(300, state.voltage));
 
-  // Fuse thermal stress & Copper jumper heat
-  const overVoltageFactor = Math.max(0, (state.voltage - 230) / 42);
-  const freqStressFactor = Math.max(0, (freqError - 0.95) / 2.2);
-  const gridOverloadBonus = activeCount >= 3 ? 0.048 * (activeCount - 2) : 0;
+  // Fuse thermal stress & Copper jumper heat (zero stress during calm_window!)
+  const overVoltageFactor = isCalmWindow ? 0 : Math.max(0, (state.voltage - 230) / 42);
+  const freqStressFactor = isCalmWindow ? 0 : Math.max(0, (freqError - 0.95) / 2.2);
+  const gridOverloadBonus = isCalmWindow ? 0 : activeCount >= 3 ? 0.048 * (activeCount - 2) : 0;
 
   for (let i = 0; i < state.fuses.length; i++) {
     const f = state.fuses[i];
@@ -931,7 +1045,7 @@ export function stepGame(
     const pos = fuseCoords[i] ?? { x: 140, y: 340 };
 
     if (f.status === 'ok') {
-      if (load > 0) {
+      if (load > 0 && !isCalmWindow) {
         const phaseOverload = Math.max(0, load - 1.12) * 0.14;
         const rawRate =
           (overVoltageFactor * 0.2 + freqStressFactor * 0.15 + phaseOverload + gridOverloadBonus) *
@@ -945,10 +1059,10 @@ export function stepGame(
             spawnSparks(state, pos.x, pos.y, 1, '#ff9d47');
           }
         } else {
-          f.stress = Math.max(0, f.stress - dt * (state.inSync50Hz ? 0.075 : 0.04));
+          f.stress = Math.max(0, f.stress - dt * (ideal50Hz ? 0.14 : state.inSync50Hz ? 0.075 : 0.04));
         }
       } else {
-        f.stress = Math.max(0, f.stress - dt * 0.14);
+        f.stress = Math.max(0, f.stress - dt * (isCalmWindow ? 0.22 : 0.14));
       }
 
       if (f.stress >= 1) {
