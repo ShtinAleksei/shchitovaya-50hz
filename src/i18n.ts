@@ -4,6 +4,10 @@ let currentLang: Language = 'ru';
 
 export function setLanguage(lang: Language): void {
   currentLang = lang;
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = lang;
+    document.title = lang === 'en' ? 'Switchboard 50 Hz' : 'Щитовая 50 Гц';
+  }
 }
 
 export function getLanguage(): Language {

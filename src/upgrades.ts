@@ -76,9 +76,32 @@ export function getUpgradeDef(id: UpgradeId): UpgradeDef {
   return UPGRADE_POOL.find((u) => u.id === id) ?? UPGRADE_POOL[0];
 }
 
-export function rollSupplyChoices(integrity: number): UpgradeId[] {
-  const pool = UPGRADE_POOL.filter((u) => (u.id === 'hull_repair' ? integrity < 3 : true));
-  const shuffled = [...pool].sort(() => Math.random() - 0.5);
+export function rollSupplyChoices(state: GameState): UpgradeId[] {
+  const m = state.endlessMods;
+  const pool = UPGRADE_POOL.filter((u) => {
+    switch (u.id) {
+      case 'hull_repair':
+        return state.integrity < 3;
+      case 'ceramic_fuses':
+        return m.fuseStressMult > 0.42;
+      case 'spare_pack':
+        return m.maxSpareFuses < 10 || state.spareFuses < m.maxSpareFuses;
+      case 'capacitor_bank':
+        return m.dischargeCooldownBonus < 5.0;
+      case 'super_dynamo':
+        return m.dynamoChargeMult < 2.15;
+      case 'thick_copper':
+        return m.jumperHeatMult > 0.36;
+      case 'silence_buffer':
+        return m.silenceWindowBonus < 0.99;
+      case 'grid_stabilizer':
+        return m.syncQuotaBonus < 0.44;
+      default:
+        return true;
+    }
+  });
+  const source = pool.length >= 3 ? pool : UPGRADE_POOL;
+  const shuffled = [...source].sort(() => Math.random() - 0.5);
   return shuffled.slice(0, 3).map((u) => u.id);
 }
 

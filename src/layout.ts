@@ -53,6 +53,7 @@ export interface DynamicLayout {
   settingLatrBtns: [Rect, Rect, Rect];
   settingShakeBtn: Rect;
   settingLangBtn: Rect;
+  settingReplayTutBtn: Rect;
 
   supplyCards: [Rect, Rect, Rect];
   tutorialSkipBtn: Rect;
@@ -65,14 +66,15 @@ export interface DynamicLayout {
 
 export function buildLayout(virtualH: number, safeTop: number, safeBottom: number): DynamicLayout {
   const w = VIRTUAL_W;
-  const h = Math.max(760, virtualH);
+  const h = Math.max(660, virtualH);
   const topPad = Math.max(8, safeTop);
   const botPad = Math.max(6, safeBottom);
 
-  const bottomTrayH = 148;
+  // Compact bottom tray slightly on short 16:9 phones so it NEVER overlaps switches!
+  const bottomTrayH = h < 770 ? 132 : 148;
   const bottomTrayY = h - botPad - bottomTrayH - 4;
 
-  const minCorridorH = Math.max(108, topPad + 98);
+  const minCorridorH = Math.max(96, topPad + 86);
   const tickerH = 24;
   const idealCabinetH = 516;
   const extraSpace = h - botPad - bottomTrayH - 12 - tickerH - minCorridorH - idealCabinetH;
@@ -80,23 +82,23 @@ export function buildLayout(virtualH: number, safeTop: number, safeBottom: numbe
   const corridorH = minCorridorH + Math.max(0, Math.round(extraSpace * 0.42));
   const tickerY = corridorH;
   const cabinetY = tickerY + tickerH + 4;
-  const cabinetH = Math.max(460, bottomTrayY - cabinetY - 6);
+  const cabinetH = Math.max(390, bottomTrayY - cabinetY - 6);
 
-  const gaugeY = cabinetY + 62;
-  const fuseSectionY = cabinetY + 148;
-  const fuseH = 88;
-  const latrY = fuseSectionY + 46;
+  const gaugeY = cabinetY + (cabinetH < 450 ? 54 : 62);
+  const fuseSectionY = cabinetY + (cabinetH < 450 ? 132 : 148);
+  const fuseH = cabinetH < 450 ? 82 : 88;
+  const latrY = fuseSectionY + Math.round(fuseH / 2) + 2;
 
-  const consumerTop = fuseSectionY + fuseH + 46;
-  const consumerH = Math.max(166, cabinetY + cabinetH - consumerTop - 12);
+  const consumerTop = fuseSectionY + fuseH + (cabinetH < 450 ? 34 : 46);
+  const consumerH = Math.max(132, cabinetY + cabinetH - consumerTop - 10);
 
   const hudTop = topPad + 6;
   const safeMidY = topPad + (h - topPad - botPad) / 2;
 
-  const menuTopBase = Math.max(topPad + 332, safeMidY - 12);
-  const pauseBase = Math.max(topPad + 240, safeMidY - 100);
-  const settingsTop = Math.max(topPad + 128, safeMidY - 255);
-  const backY = h - botPad - 68;
+  const menuTopBase = Math.max(topPad + 318, safeMidY - 12);
+  const pauseBase = Math.max(topPad + 220, safeMidY - 100);
+  const settingsTop = Math.max(topPad + 108, safeMidY - 265);
+  const backY = h - botPad - 64;
 
   const devStartY = topPad + 86;
   const devAvail = Math.max(460, backY - devStartY - 16);
@@ -164,15 +166,17 @@ export function buildLayout(virtualH: number, safeTop: number, safeBottom: numbe
       { x: 145, y: settingsTop + 260, w: 100, h: 46 },
       { x: 256, y: settingsTop + 260, w: 100, h: 46 }
     ],
-    settingShakeBtn: { x: 34, y: settingsTop + 328, w: 322, h: 50 },
-    settingLangBtn: { x: 34, y: settingsTop + 392, w: 322, h: 50 },
+    settingShakeBtn: { x: 34, y: settingsTop + 318, w: 322, h: 46 },
+    settingLangBtn: { x: 34, y: settingsTop + 374, w: 322, h: 46 },
+    settingReplayTutBtn: { x: 34, y: settingsTop + 430, w: 322, h: 46 },
 
     supplyCards: [
       { x: 26, y: supplyStartY, w: w - 52, h: 104 },
       { x: 26, y: supplyStartY + 118, w: w - 52, h: 104 },
       { x: 26, y: supplyStartY + 236, w: w - 52, h: 104 }
     ],
-    tutorialSkipBtn: { x: w - 102, y: tickerY + tickerH + 8, w: 92, h: 24 },
+    // Placed cleanly in the top corridor center-left — zero overlap with gauges!
+    tutorialSkipBtn: { x: 114, y: hudTop + 12, w: 114, h: 24 },
 
     backBtn: { x: 50, y: backY, w: 290, h: 54 },
 

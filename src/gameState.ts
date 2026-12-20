@@ -53,10 +53,14 @@ export function resetTutorialDone(): void {
 
 export function skipTutorial(state: GameState): void {
   if (state.tutorialStep === 'none' || state.tutorialStep === 'done') return;
+  const cfg = getActiveShiftConfig(state);
   state.tutorialStep = 'done';
+  state.tutorialTimer = 0;
   state.silenceActive = false;
   state.silenceTimer = 0;
+  state.silenceDuration = cfg.silenceWindow + state.endlessMods.silenceWindowBonus;
   state.blackoutTimer = 0;
+  state.dynamoCharge = Math.max(state.dynamoCharge, 0.35);
   state.nextEventTimer = 14;
   state.silenceCooldown = 22;
   markTutorialDone();
@@ -65,6 +69,16 @@ export function skipTutorial(state: GameState): void {
     tr('ОБУЧЕНИЕ ПРОПУЩЕНО · УДАЧНОЙ СМЕНЫ ДО 06:00!', 'TUTORIAL SKIPPED · GOOD LUCK UNTIL 06:00!'),
     2.6
   );
+}
+
+function finishTutorialCleanup(state: GameState): void {
+  const cfg = getActiveShiftConfig(state);
+  state.tutorialStep = 'done';
+  state.tutorialTimer = 0;
+  state.silenceDuration = cfg.silenceWindow + state.endlessMods.silenceWindowBonus;
+  state.nextEventTimer = 15;
+  state.silenceCooldown = 28;
+  markTutorialDone();
 }
 
 export function computeShiftRank(state: GameState): 'S' | 'A' | 'B' | 'C' {
@@ -306,11 +320,11 @@ export function pullBlownFuse(state: GameState, fuseIndex: number): boolean {
     f.heat = 0;
     state.events.fusePull = true;
     const lbl = fuseLabel(f.id);
-    if (state.tutorialStep === 'pull_fuse') {
+    if (state.tutorialStep === 'pull_fuse' && fuseIndex === 0) {
       state.tutorialStep = 'insert_fuse';
       setStatus(
         state,
-        tr('ОТЛИЧНО! ТЕПЕРЬ ПОТЯНИ НОВУЮ ПРОБКУ СНИЗУ В ГНЕЗДО', 'NICE! NOW DRAG A SPARE FUSE INTO THE EMPTY SOCKET'),
+        tr('ОТЛИЧНО! ТЕПЕРЬ ПОТЯНИ НОВУЮ ПРОБКУ СНИЗУ В ГНЕЗДО Ф1', 'NICE! NOW DRAG A SPARE FUSE INTO SOCKET F1'),
         4.5
       );
     } else {
@@ -370,11 +384,23 @@ export function installJumper(state: GameState, fuseIndex: number): boolean {
   f.heat = 0.06;
   state.events.jumperInstall = true;
   const lbl = fuseLabel(f.id);
-  setStatus(
-    state,
-    tr(`${lbl}: МЕДНЫЙ ЖУЧОК! НЕ ПЕРЕГОРИТ, НО ГРЕЕТСЯ`, `${lbl}: COPPER JUMPER! WON'T BLOW, BUT HEATS UP`),
-    3.0
-  );
+  if (state.tutorialStep === 'insert_fuse') {
+    state.tutorialStep = 'pump_dynamo';
+    state.tutorialTimer = 0;
+    state.dynamoCharge = 0.08;
+    state.blackoutTimer = 14;
+    setStatus(
+      state,
+      tr('СВЕТ СЕЛ! ПОЖМИ ФОНАРЬ СНИЗУ, ЧТОБЫ ПРОБИТЬ ТЕМНОТУ', 'LIGHTS OUT! PUMP FLASHLIGHT BELOW TO SEE'),
+      4.5
+    );
+  } else {
+    setStatus(
+      state,
+      tr(`${lbl}: МЕДНЫЙ ЖУЧОК! НЕ ПЕРЕГОРИТ, НО ГРЕЕТСЯ`, `${lbl}: COPPER JUMPER! WON'T BLOW, BUT HEATS UP`),
+      3.0
+    );
+  }
   return true;
 }
 
@@ -430,14 +456,11 @@ export function triggerGroundDischarge(state: GameState, arcX: number, arcY: num
     state.surgeIntensity = Math.max(0, state.surgeIntensity - 0.7);
     state.events.silenceSurvive = true;
     if (state.tutorialStep === 'silence_drop') {
-      state.tutorialStep = 'done';
-      state.nextEventTimer = 15;
-      state.silenceCooldown = 28;
+      finishTutorialCleanup(state);
       state.blackoutTimer = 2.0;
-      markTutorialDone();
       setStatus(
         state,
-        tr('РАЦИЯ: КРАСАВА! ЕСЛИ ПРОБКИ КОНЧАТСЯ – ТЯНИ ЖУЧОК. ДЕРЖИСЬ ДО 06:00!', 'RADIO: NICE! USE COPPER JUMPER IF OUT OF FUSES. HOLD UNTIL 06:00!'),
+        tr('РАЦИЯ: КРАСАВА! КОНЧАТСЯ ПРОБКИ – ТЯНИ ЖУЧОК. ДЕРЖИСЬ ДО 06:00!', 'RADIO: NICE! USE COPPER WIRE IF OUT OF FUSES. HOLD TO 06:00!'),
         4.2
       );
     } else {
@@ -546,7 +569,7 @@ function spawnRandomEvent(state: GameState, shiftProgress: number): void {
     const cName = consumerLabel(pick.c.id, pick.c.label);
     ev = {
       kind,
-      title: tr(`СРОЧНО: ${cName}`, `URGENT: ${cName}`),
+      title: tr(`СРОЧНО: ${cName}`, `URGENT · ${cName}`),
       hint: tr('ЗАПИТАЙ НА 5.5с → БОНУС ПЛАНА И +1 ПРОБКА', 'POWER 5.5s → BONUS PLAN & +1 FUSE'),
       duration: 13.5,
       timeLeft: 13.5,
@@ -811,7 +834,7 @@ function stepTutorial(
   } else if (state.tutorialStep === 'tune_latr') {
     if (state.inSync50Hz && state.tutorialTimer >= 1.2) {
       const f0 = state.fuses[0];
-      if (f0.status === 'ok') {
+      if (f0.status !== 'blown') {
         f0.status = 'blown';
         f0.stress = 0;
         state.fusesBlownCount += 1;
@@ -842,6 +865,10 @@ function stepTutorial(
     }
   } else if (state.tutorialStep === 'silence_drop') {
     if (!state.silenceActive && state.tutorialTimer >= 3.2) {
+      // Ensure at least one switch is ON so silence doesn't instantly auto-pass on frame 0
+      if (!state.consumers.some((c) => !c.disabled && c.switchOn)) {
+        state.consumers[0].switchOn = true;
+      }
       state.silenceActive = true;
       state.silenceDuration = 4.2;
       state.silenceTimer = 4.2;
@@ -860,7 +887,7 @@ export function stepGame(
   dt: number,
   fuseCoords: Array<{ x: number; y: number }>
 ): void {
-  state.events = createEmptyEvents();
+  // NOTE: state.events is intentionally NOT wiped here; main.ts clears it AFTER audio & haptics consume input + step events!
 
   state.arcFlashAlpha = Math.max(0, state.arcFlashAlpha - dt * 2.4);
   state.screenShake = Math.max(0, state.screenShake - dt * 2.2);
@@ -897,8 +924,11 @@ export function stepGame(
       3.6
     );
   }
+  const inActiveTutorial =
+    state.tutorialStep !== 'none' && state.tutorialStep !== 'done';
+  const blockingEvent = state.activeEvent && state.activeEvent.kind !== 'calm_window';
   const clockMult =
-    state.holdPhase && !state.silenceActive && !state.activeEvent ? 1.8 : 1.0;
+    state.holdPhase && !state.silenceActive && !blockingEvent ? 1.8 : 1.0;
   state.elapsed += dt * clockMult;
   const shiftProgress = Math.min(1, state.elapsed / state.shiftDuration);
 
@@ -935,7 +965,7 @@ export function stepGame(
   }
   state.boreholeDrift += (state.boreholeDriftTarget - state.boreholeDrift) * Math.min(1, dt * 0.55);
 
-  if (state.elapsed >= state.nextWaveTime) {
+  if (!inActiveTutorial && state.elapsed >= state.nextWaveTime) {
     state.waveCount += 1;
     state.surgeIntensity = Math.min(1, 0.72 + shiftProgress * 0.28);
     state.boreholeDriftTarget = (Math.random() > 0.5 ? 1 : -1) * Math.min(4.2, cfg.driftMax * 0.9);
@@ -1010,7 +1040,7 @@ export function stepGame(
     }
   }
 
-  // Random events
+  // Random events (paused during silenceActive so player isn't double-punished)
   if (!state.activeEvent && !state.silenceActive) {
     state.nextEventTimer -= dt;
     if (state.nextEventTimer <= 0 && state.elapsed < state.shiftDuration - 16) {
@@ -1018,7 +1048,7 @@ export function stepGame(
       const span = Math.max(3, cfg.eventIntervalMax - cfg.eventIntervalMin);
       state.nextEventTimer = cfg.eventIntervalMin + Math.random() * span;
     }
-  } else if (state.activeEvent) {
+  } else if (state.activeEvent && !state.silenceActive) {
     stepActiveEvent(state, dt, fuseCoords);
   }
 
@@ -1045,7 +1075,7 @@ export function stepGame(
     const pos = fuseCoords[i] ?? { x: 140, y: 340 };
 
     if (f.status === 'ok') {
-      if (load > 0 && !isCalmWindow) {
+      if (load > 0 && !isCalmWindow && !inActiveTutorial) {
         const phaseOverload = Math.max(0, load - 1.12) * 0.14;
         const rawRate =
           (overVoltageFactor * 0.2 + freqStressFactor * 0.15 + phaseOverload + gridOverloadBonus) *
@@ -1196,8 +1226,7 @@ export function stepGame(
       state.anomaly = Math.max(22, state.anomaly - 36);
       state.events.silenceSurvive = true;
       if (state.tutorialStep === 'silence_drop') {
-        state.tutorialStep = 'done';
-        markTutorialDone();
+        finishTutorialCleanup(state);
       }
       setStatus(
         state,
@@ -1216,8 +1245,7 @@ export function stepGame(
       state.events.anomalyStrike = true;
 
       if (state.tutorialStep === 'silence_drop') {
-        state.tutorialStep = 'done';
-        markTutorialDone();
+        finishTutorialCleanup(state);
       }
 
       const okFuses = state.fuses.filter((f) => f.status === 'ok');
@@ -1270,7 +1298,7 @@ export function stepGame(
     if (plan >= 0.85) {
       state.events.victory = true;
       if (state.runMode === 'endless') {
-        state.supplyChoices = rollSupplyChoices(state.integrity);
+        state.supplyChoices = rollSupplyChoices(state);
         state.mode = 'supply_box';
       } else {
         state.mode = 'victory';

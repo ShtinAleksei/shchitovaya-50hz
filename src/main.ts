@@ -2,11 +2,13 @@ import { SoundEngine } from './audio';
 import { ENABLE_DEV_LEVEL_SELECT, NIGHTS } from './config';
 import {
   adjustLatr,
+  createEmptyEvents,
   createInitialState,
   insertSpareFuse,
   installJumper,
   pullBlownFuse,
   pumpDynamo,
+  resetTutorialDone,
   setConsumerSwitch,
   skipTutorial,
   stepGame,
@@ -197,7 +199,7 @@ function resizeCanvas(): void {
   const cssH = vh;
 
   const scaleToVirtual = VIRTUAL_W / cssW;
-  const virtualH = Math.max(760, Math.round(cssH * scaleToVirtual));
+  const virtualH = Math.max(660, Math.round(cssH * scaleToVirtual));
   const safe = readSafeInsets();
   const safeTopVirtual = Math.round(safe.top * scaleToVirtual);
   const safeBottomVirtual = Math.round(safe.bottom * scaleToVirtual);
@@ -206,8 +208,10 @@ function resizeCanvas(): void {
   fuseCenters = getFuseCenters();
 
   currentDpr = Math.min(window.devicePixelRatio || 1, 3.0);
+  // Keep canvas CSS height synced to LAYOUT.h aspect so circles NEVER squish on ultra-short viewports
+  const fittedCssH = Math.min(cssH, Math.round((LAYOUT.h / VIRTUAL_W) * cssW));
   canvas.style.width = `${Math.round(cssW)}px`;
-  canvas.style.height = `${Math.round(cssH)}px`;
+  canvas.style.height = `${fittedCssH}px`;
   canvas.width = Math.round(VIRTUAL_W * currentDpr);
   canvas.height = Math.round(LAYOUT.h * currentDpr);
   ctx.setTransform(currentDpr, 0, 0, currentDpr, 0, 0);
@@ -339,7 +343,13 @@ function onPointerDown(e: PointerEvent): void {
     if (pointInRect(p.x, p.y, LAYOUT.settingLangBtn)) {
       ui.settings.language = ui.settings.language === 'ru' ? 'en' : 'ru';
       applyAndPersistSettings();
+      state.statusMessageTimer = 0; // Clear stale previous-language ticker message
       haptic.latrTick();
+      return;
+    }
+    if (pointInRect(p.x, p.y, LAYOUT.settingReplayTutBtn)) {
+      resetTutorialDone();
+      startNight(1);
       return;
     }
     const levels: LatrSensitivityLevel[] = ['low', 'normal', 'high'];
@@ -435,6 +445,8 @@ function onPointerDown(e: PointerEvent): void {
       dragStartX = p.x;
       dragStartY = p.y;
       dragMoved = false;
+    } else {
+      activePointerId = null;
     }
     return;
   }
@@ -469,10 +481,6 @@ function onPointerDown(e: PointerEvent): void {
           if (installJumper(state, i)) {
             haptic.fuseAction();
             ui.selectedTool = 'none';
-          }
-        } else if (state.spareFuses > 0) {
-          if (insertSpareFuse(state, i)) {
-            haptic.fuseAction();
           }
         }
       }
@@ -602,6 +610,8 @@ window.addEventListener('androidBack', () => {
   } else if (state.mode === 'howto' || state.mode === 'dev_select') {
     state.mode = 'menu';
     haptic.latrTick();
+  } else if (state.mode === 'victory' || state.mode === 'gameover') {
+    goToMenu();
   }
 });
 resizeCanvas();
@@ -630,6 +640,9 @@ function loop(now: number): void {
   if (state.events.sabotageFlip) haptic.switchClick();
   if (state.events.eventSuccess) haptic.fuseAction();
   if (state.events.eventFail) haptic.fuseBlow();
+
+  // Flush events AFTER audio & haptics have consumed BOTH user-input events and simulation events!
+  state.events = createEmptyEvents();
 
   if (state.mode === 'playing' && !state.silenceActive && state.anomaly > 58) {
     hapticPulseTimer -= dt;

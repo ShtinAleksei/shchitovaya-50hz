@@ -669,18 +669,19 @@ function drawTicker(ctx: CanvasRenderingContext2D, state: GameState): void {
         ? '#f7d582'
         : isWhisper
           ? '#e87878'
-          : ideal50
-            ? '#7dff9a'
-            : state.statusMessageTimer > 0
-              ? '#ebd086'
+          : state.statusMessageTimer > 0
+            ? '#ebd086'
+            : ideal50
+              ? '#7dff9a'
               : state.dynamoCharge >= 0.55
                 ? '#f5dc78'
                 : state.inSync50Hz
                   ? '#82d48f'
                   : '#8c9992';
-  ctx.font = 'bold 9.5px monospace';
+  const fitFont = text.length > 54 ? 'bold 8.5px monospace' : 'bold 9.5px monospace';
+  ctx.font = fitFont;
   ctx.textAlign = 'center';
-  ctx.fillText(text.slice(0, 58), t.x + t.w / 2, t.y + 15);
+  ctx.fillText(text.slice(0, 68), t.x + t.w / 2, t.y + 15);
   ctx.restore();
 }
 
@@ -985,16 +986,19 @@ function drawTutorialHint(ctx: CanvasRenderingContext2D, state: GameState): void
 
   let targetRect: Rect | null = null;
   let label = '';
+  let badgeBelow = false;
   if (state.tutorialStep === 'flip_switch') {
     targetRect = LAYOUT.consumers[0];
-    label = tr('1/5: ВКЛЮЧИ НАСОС ↑', '1/5: FLIP PUMP ON ↑');
+    label = tr('1/5: ВКЛЮЧИ НАСОС ↓', '1/5: FLIP PUMP ON ↓');
   } else if (state.tutorialStep === 'tune_latr') {
     const l = LAYOUT.latr;
     targetRect = { x: l.x - l.r - 4, y: l.y - l.r - 4, w: (l.r + 4) * 2, h: (l.r + 4) * 2 };
     label = tr('2/5: КРУТИ ДО 50 Гц ↻', '2/5: DIAL TO 50 Hz ↻');
+    badgeBelow = true;
   } else if (state.tutorialStep === 'pull_fuse') {
     targetRect = LAYOUT.fuses[0];
     label = tr('3/5: ТАП ВЫДЕРНУТЬ', '3/5: TAP TO PULL');
+    badgeBelow = true;
   } else if (state.tutorialStep === 'insert_fuse') {
     targetRect = LAYOUT.spareTray;
     label = tr('3/5: ТЯНИ В Ф1 ↑', '3/5: DRAG TO F1 ↑');
@@ -1018,11 +1022,14 @@ function drawTutorialHint(ctx: CanvasRenderingContext2D, state: GameState): void
     roundRect(ctx, targetRect.x - 3, targetRect.y - 3, targetRect.w + 6, targetRect.h + 6, 8);
     ctx.stroke();
 
-    const bx = Math.max(76, Math.min(VIRTUAL_W - 76, targetRect.x + targetRect.w / 2));
-    const by = targetRect.y - 10;
-    ctx.fillStyle = 'rgba(10, 14, 13, 0.92)';
-    roundRect(ctx, bx - 72, by - 14, 144, 18, 4);
+    const bx = Math.max(78, Math.min(VIRTUAL_W - 78, targetRect.x + targetRect.w / 2));
+    const by = badgeBelow ? targetRect.y + targetRect.h + 20 : targetRect.y - 8;
+    ctx.fillStyle = 'rgba(10, 14, 13, 0.94)';
+    roundRect(ctx, bx - 74, by - 14, 148, 18, 4);
     ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 220, 95, 0.7)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
     ctx.fillStyle = '#ffe078';
     ctx.font = 'bold 9.5px monospace';
     ctx.textAlign = 'center';
@@ -1460,10 +1467,13 @@ function drawConsumerChannel(
   ctx.font = 'bold 9px monospace';
   ctx.fillText(pct >= 1 ? tr('ГОТОВО', 'DONE') : `${Math.round(pct * 100)}%`, cx, barY + 23);
 
-  // 3D Heavy Metal Toggle Switch
-  const swY = r.y + Math.min(r.h - 48, 128);
-  const wellH = Math.min(78, r.h - 94);
-  const wellTop = swY - wellH / 2;
+  // 3D Heavy Metal Toggle Switch (centered vertically in available well space for 16:9 & 21:9!)
+  const wellTopMin = barY + 32;
+  const wellBotMax = r.y + r.h - 20;
+  const availH = Math.max(46, wellBotMax - wellTopMin);
+  const wellH = Math.min(82, availH - 4);
+  const swY = Math.round(wellTopMin + availH / 2);
+  const wellTop = Math.round(swY - wellH / 2);
 
   ctx.fillStyle = '#0b0e0f';
   roundRect(ctx, cx - 22, wellTop, 44, wellH, 6);
@@ -1557,10 +1567,14 @@ function drawBottomZoneDynamic(ctx: CanvasRenderingContext2D, state: GameState, 
   }
   ctx.fillStyle = '#e5d8aa';
   ctx.font = 'bold 12px monospace';
-  ctx.fillText(`×${state.spareFuses}`, st.x + st.w / 2, st.y + 93);
-  ctx.fillStyle = '#8b9992';
+  ctx.fillText(`×${state.spareFuses}`, st.x + st.w / 2, st.y + st.h - 32);
+  ctx.fillStyle = state.spareFuses > 0 ? '#8b9992' : '#9c5c54';
   ctx.font = '8px monospace';
-  ctx.fillText(tr('ТЯНИ В ГНЕЗДО ↑', 'DRAG TO SOCKET ↑'), st.x + st.w / 2, st.y + 114);
+  ctx.fillText(
+    state.spareFuses > 0 ? tr('ТЯНИ В ГНЕЗДО ↑', 'DRAG TO SOCKET ↑') : tr('ИСПОЛЬЗУЙ ЖУЧОК →', 'USE JUMPER WIRE →'),
+    st.x + st.w / 2,
+    st.y + st.h - 14
+  );
 
   // 2. Copper Wire Coil («ЖУЧОК»)
   const cc = LAYOUT.copperCoil;
@@ -1773,11 +1787,32 @@ function drawLightingOverlay(ctx: CanvasRenderingContext2D, state: GameState): v
   ctx.fillRect(0, 0, VIRTUAL_W, H);
 
   if (ambientDarkness > 0.35) {
+    // Crisp phosphor highlight on Dynamo Flashlight so it's always crystal-clear in total blackout
     const db = LAYOUT.dynamoBtn;
-    ctx.strokeStyle = `rgba(242, 207, 101, ${0.5 + Math.sin(state.elapsed * 8) * 0.25})`;
-    ctx.lineWidth = 2;
+    ctx.save();
+    ctx.strokeStyle = `rgba(255, 224, 112, ${0.65 + Math.sin(state.elapsed * 8) * 0.25})`;
+    ctx.lineWidth = 2.4;
     roundRect(ctx, db.x, db.y, db.w, db.h, 5);
     ctx.stroke();
+    ctx.fillStyle = '#ffe891';
+    ctx.font = 'bold 9.5px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(tr('ФОНАРЬ', 'LIGHT'), db.x + db.w / 2, db.y + 16);
+    ctx.font = 'bold 8px monospace';
+    ctx.fillText(tr('ЖМИ ДИНАМО', 'PUMP DYNAMO'), db.x + db.w / 2, db.y + db.h - 14);
+
+    // Keep Ground Discharge cooldown legible in blackout
+    const gb = LAYOUT.dischargeBtn;
+    ctx.fillStyle = 'rgba(255, 185, 165, 0.78)';
+    ctx.font = 'bold 8.5px monospace';
+    ctx.fillText(
+      state.dischargeCooldown > 0
+        ? tr(`ЗАРЯД ${Math.ceil(state.dischargeCooldown)}с`, `WAIT ${Math.ceil(state.dischargeCooldown)}s`)
+        : tr('СБРОС', 'GROUND'),
+      gb.x + gb.w / 2,
+      gb.y + gb.h - 14
+    );
+    ctx.restore();
   }
 }
 
@@ -2143,8 +2178,27 @@ function drawPauseOverlay(ctx: CanvasRenderingContext2D, state: GameState): void
     topY + 66
   );
 
+  if (state.runMode === 'endless' && state.appliedUpgrades.length > 0) {
+    ctx.fillStyle = '#f2c96d';
+    ctx.font = '10px monospace';
+    ctx.fillText(
+      `${tr('Модулей установлено', 'Modules installed')}: ${state.appliedUpgrades.length}`,
+      cx,
+      topY + 90
+    );
+  }
+
   drawButton(ctx, LAYOUT.pauseResumeBtn, tr('ПРОДОЛЖИТЬ', 'RESUME'), '#397342', '#d7f0da', 16);
-  drawButton(ctx, LAYOUT.pauseRestartBtn, tr('НАЧАТЬ СНАЧАЛА', 'RESTART SHIFT'), '#3b2b1c', '#ebc073', 14);
+  drawButton(
+    ctx,
+    LAYOUT.pauseRestartBtn,
+    state.runMode === 'endless'
+      ? tr('СБРОСИТЬ ВАХТУ (#1)', 'RESTART RUN (#1)')
+      : tr('НАЧАТЬ СНАЧАЛА', 'RESTART SHIFT'),
+    '#3b2b1c',
+    '#ebc073',
+    14
+  );
   drawButton(ctx, LAYOUT.pauseSettingsBtn, tr('НАСТРОЙКИ', 'SETTINGS'), '#1f282b', '#bfd0ca', 14);
   drawButton(ctx, LAYOUT.pauseMenuBtn, tr('ВЫЙТИ В МЕНЮ', 'MAIN MENU'), '#381e1d', '#e89d95', 14);
 
@@ -2221,6 +2275,15 @@ function drawSettingsScreen(ctx: CanvasRenderingContext2D, ui: RenderUIState): v
     13.5
   );
 
+  drawButton(
+    ctx,
+    LAYOUT.settingReplayTutBtn,
+    tr('ПОВТОРИТЬ ОБУЧЕНИЕ (НОЧЬ 1)', 'REPLAY TUTORIAL (NIGHT 1)'),
+    '#242219',
+    '#e0c26e',
+    12.5
+  );
+
   const backLabel =
     ui.settingsReturnMode === 'paused'
       ? tr('НАЗАД К ПАУЗЕ', 'BACK TO PAUSE')
@@ -2282,10 +2345,10 @@ function drawDevSelectScreen(ctx: CanvasRenderingContext2D, ui: RenderUIState): 
   ctx.textAlign = 'center';
   ctx.fillStyle = '#f0c36d';
   ctx.font = 'bold 20px monospace';
-  ctx.fillText('[DEV] ВЫБОР НОЧИ (1–7)', cx, titleY);
+  ctx.fillText(tr('[DEV] ВЫБОР НОЧИ (1–7)', '[DEV] NIGHT SELECT (1–7)'), cx, titleY);
   ctx.fillStyle = '#8b9992';
   ctx.font = '10px monospace';
-  ctx.fillText('Флаг ENABLE_DEV_LEVEL_SELECT в src/config.ts', cx, titleY + 22);
+  ctx.fillText(tr('Debug-сборка (VITE_DEV_LEVEL_SELECT)', 'Debug build (VITE_DEV_LEVEL_SELECT)'), cx, titleY + 22);
 
   ctx.textAlign = 'left';
   for (let i = 0; i < NIGHTS.length; i++) {
@@ -2306,22 +2369,22 @@ function drawDevSelectScreen(ctx: CanvasRenderingContext2D, ui: RenderUIState): 
 
     ctx.fillStyle = '#e8e0c8';
     ctx.font = 'bold 12.5px monospace';
-    ctx.fillText(`НОЧЬ ${n.night} · ${n.title}`, r.x + 12, r.y + 20);
+    ctx.fillText(`${tr('НОЧЬ', 'NIGHT')} ${n.night} · ${getLocalizedNightTitle(n)}`, r.x + 12, r.y + 20);
 
     ctx.fillStyle = '#9aa8a1';
     ctx.font = '9.5px monospace';
-    ctx.fillText(n.subtitle, r.x + 12, r.y + 37);
+    ctx.fillText(getLocalizedNightSubtitle(n), r.x + 12, r.y + 37);
 
     ctx.fillStyle = '#c48a3b';
     ctx.font = '9px monospace';
     ctx.fillText(
-      `Пробки: ${n.spareFuses} · Тишина: ${n.silenceWindow.toFixed(2)}с · Саботаж: ${n.sabotageEnabled ? 'ДА' : 'НЕТ'}`,
+      `${tr('Пробки', 'Fuses')}: ${n.spareFuses} · ${tr('Тишина', 'Silence')}: ${n.silenceWindow.toFixed(2)}${tr('с', 's')} · ${tr('Саботаж', 'Sabotage')}: ${n.sabotageEnabled ? tr('ДА', 'YES') : tr('НЕТ', 'NO')}`,
       r.x + 12,
       r.y + 53
     );
   }
 
-  drawButton(ctx, LAYOUT.backBtn, 'НАЗАД В МЕНЮ', '#243033', '#d4e0db', 15);
+  drawButton(ctx, LAYOUT.backBtn, tr('НАЗАД В МЕНЮ', 'BACK TO MENU'), '#243033', '#d4e0db', 15);
   ctx.restore();
 }
 

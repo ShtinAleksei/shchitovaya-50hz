@@ -2,10 +2,12 @@ import { getLanguage } from './i18n';
 import type { RandomEventKind } from './types';
 
 /**
- * Удобный флаг для разработки/тестирования:
- * поставь `true`, чтобы показать кнопку "[DEV] ВЫБОР НОЧИ" в главном меню.
+ * Управляется переменной сборки VITE_DEV_LEVEL_SELECT=true:
+ * - Shchitovaya-50Hz-debug.apk собирается с DEV-кнопкой выбора ночей (1–7)
+ * - Shchitovaya-50Hz.apk и GitHub Pages собираются чистыми (false)
  */
-export const ENABLE_DEV_LEVEL_SELECT = false;
+export const ENABLE_DEV_LEVEL_SELECT =
+  (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_DEV_LEVEL_SELECT === 'true';
 
 export interface NightConsumerPreset {
   id: string;
@@ -345,8 +347,8 @@ export function getEndlessShiftConfig(shiftNum: number): NightConfig {
 
   return {
     night: s,
-    title: `БЕСКОНЕЧНАЯ ВАХТА #${s}`,
-    titleEn: `ENDLESS SHIFT #${s}`,
+    title: `СМЕНА #${s}`,
+    titleEn: `SECTOR #${s}`,
     subtitle: 'Ящик снабжения после каждой смены',
     subtitleEn: 'Supply Box upgrade after every shift',
     shiftDuration: Math.min(270, 200 + tier * 8),

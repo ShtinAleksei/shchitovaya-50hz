@@ -102,6 +102,7 @@ export class SoundEngine {
       'switch',
       'fuse_pull',
       'fuse_insert',
+      'jumper',
       'fuse_blow',
       'discharge',
       'dynamo',
@@ -170,41 +171,39 @@ export class SoundEngine {
       const idleHum = state.mode === 'paused' ? 0.004 : 0.015;
       this.humGain.gain.setTargetAtTime(idleHum * this.humVolume, now, 0.12);
       this.ozoneGain.gain.setTargetAtTime(0.0001, now, 0.12);
-      return;
-    }
-
-    // Track actual panel frequency for the hum pitch!
-    const freq = Math.max(42, Math.min(58, state.frequency));
-    this.humOsc1.frequency.setTargetAtTime(freq, now, 0.05);
-    this.humOsc2.frequency.setTargetAtTime(freq * 2, now, 0.05);
-
-    if (state.silenceActive) {
-      // «Схлопывание тишины»: abrupt vacuum cut of hum + dry ozone hiss
-      this.humGain.gain.setTargetAtTime(0.0001, now, 0.015);
-      this.ozoneGain.gain.setTargetAtTime(0.09, now, 0.03);
-      this.crackleTimer -= dt;
-      if (this.crackleTimer <= 0) {
-        this.playOzoneTick(0.14);
-        this.crackleTimer = 0.07 + Math.random() * 0.12;
-      }
     } else {
-      const poweredCount = state.consumers.filter((c) => c.powered).length;
-      const targetHum = (0.045 + poweredCount * 0.025 + state.surgeIntensity * 0.04) * this.humVolume;
-      this.humGain.gain.setTargetAtTime(Math.max(0.0001, targetHum), now, 0.08);
+      // Track actual panel frequency for the hum pitch!
+      const freq = Math.max(42, Math.min(58, state.frequency));
+      this.humOsc1.frequency.setTargetAtTime(freq, now, 0.05);
+      this.humOsc2.frequency.setTargetAtTime(freq * 2, now, 0.05);
 
-      const anomalyRatio = Math.max(0, (state.anomaly - 40) / 60);
-      this.ozoneGain.gain.setTargetAtTime(0.0001 + anomalyRatio * 0.035, now, 0.1);
-
-      if (state.anomaly > 52) {
+      if (state.silenceActive) {
+        this.humGain.gain.setTargetAtTime(0.0001, now, 0.015);
+        this.ozoneGain.gain.setTargetAtTime(0.09, now, 0.03);
         this.crackleTimer -= dt;
         if (this.crackleTimer <= 0) {
-          this.playOzoneTick(0.03 + anomalyRatio * 0.08);
-          this.crackleTimer = Math.max(0.09, 0.6 - anomalyRatio * 0.48) * (0.6 + Math.random() * 0.8);
+          this.playOzoneTick(0.14);
+          this.crackleTimer = 0.07 + Math.random() * 0.12;
+        }
+      } else {
+        const poweredCount = state.consumers.filter((c) => c.powered).length;
+        const targetHum = (0.045 + poweredCount * 0.025 + state.surgeIntensity * 0.04) * this.humVolume;
+        this.humGain.gain.setTargetAtTime(Math.max(0.0001, targetHum), now, 0.08);
+
+        const anomalyRatio = Math.max(0, (state.anomaly - 40) / 60);
+        this.ozoneGain.gain.setTargetAtTime(0.0001 + anomalyRatio * 0.035, now, 0.1);
+
+        if (state.anomaly > 52) {
+          this.crackleTimer -= dt;
+          if (this.crackleTimer <= 0) {
+            this.playOzoneTick(0.03 + anomalyRatio * 0.08);
+            this.crackleTimer = Math.max(0.09, 0.6 - anomalyRatio * 0.48) * (0.6 + Math.random() * 0.8);
+          }
         }
       }
     }
 
-    // One-shot events
+    // One-shot events ALWAYS play even on the exact frame mode switches to victory/gameover!
     const e = state.events;
     if (e.switchFlip) this.playSwitchClick(1.0);
     if (e.sabotageFlip) this.playSwitchClick(1.3);
@@ -220,6 +219,7 @@ export class SoundEngine {
     if (e.priorityPing) this.playRelayPing();
     if (e.eventSuccess) this.playEventSuccess();
     if (e.eventFail) this.playEventFail();
+    if (e.gameOver && !e.anomalyStrike) this.playPowerDown();
     if (e.victory) this.playShiftBell();
   }
 
@@ -297,7 +297,7 @@ export class SoundEngine {
   }
 
   private playFuseClunk(freq: number): void {
-    const key = freq < 300 ? 'fuse_pull' : 'fuse_insert';
+    const key = freq > 450 ? 'jumper' : freq < 300 ? 'fuse_pull' : 'fuse_insert';
     if (this.playSampleIfLoaded(key, 0.7, 0.05)) return;
     if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
@@ -493,6 +493,26 @@ export class SoundEngine {
       osc.start(t);
       osc.stop(t + 0.2);
     });
+  }
+
+  private playPowerDown(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(160, now);
+    osc.frequency.exponentialRampToValueAtTime(32, now + 0.75);
+    const flt = this.ctx.createBiquadFilter();
+    flt.type = 'lowpass';
+    flt.frequency.value = 340;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.32, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.8);
+    osc.connect(flt);
+    flt.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.85);
   }
 
   private playShiftBell(): void {
