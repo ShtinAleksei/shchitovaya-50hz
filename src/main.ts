@@ -391,6 +391,12 @@ function onPointerDown(e: PointerEvent): void {
 
   // How-To-Play screen
   if (state.mode === 'howto') {
+    if (pointInRect(p.x, p.y, LAYOUT.howtoReplayTutBtn)) {
+      sound.playUiClick(true);
+      resetTutorialDone();
+      startNight(1);
+      return;
+    }
     if (pointInRect(p.x, p.y, LAYOUT.backBtn)) {
       state.mode = 'menu';
       sound.playUiClick();

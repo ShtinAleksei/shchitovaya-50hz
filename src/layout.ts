@@ -58,6 +58,7 @@ export interface DynamicLayout {
   supplyCards: [Rect, Rect, Rect];
   tutorialSkipBtn: Rect;
 
+  howtoReplayTutBtn: Rect;
   backBtn: Rect;
   devNightCards: Rect[];
   overlayPrimaryBtn: Rect;
@@ -178,6 +179,7 @@ export function buildLayout(virtualH: number, safeTop: number, safeBottom: numbe
     // Placed cleanly in the top corridor center-left — zero overlap with gauges!
     tutorialSkipBtn: { x: 114, y: hudTop + 12, w: 114, h: 24 },
 
+    howtoReplayTutBtn: { x: 50, y: backY - 58, w: 290, h: 46 },
     backBtn: { x: 50, y: backY, w: 290, h: 54 },
 
     devNightCards: Array.from({ length: 7 }, (_, i) => ({

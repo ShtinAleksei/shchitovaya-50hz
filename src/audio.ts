@@ -403,60 +403,76 @@ export class SoundEngine {
 
   private playDynamoWhirr(): void {
     if (this.playSampleIfLoaded('dynamo', 0.65, 0.05)) return;
-    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
 
-    // Realistic Soviet hand-crank mechanical ratchet («жучок-фонарь»):
-    // 1. Staggered dry gear-teeth clicks inside metal casing
-    const teethOffsets = [0, 0.024, 0.052, 0.084];
-    for (let i = 0; i < teethOffsets.length; i++) {
-      const t = now + teethOffsets[i];
-      const src = this.ctx.createBufferSource();
-      src.buffer = this.noiseBuffer;
-      const bp = this.ctx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.frequency.value = 1150 + i * 130;
-      bp.Q.value = 3.2;
-
-      const ng = this.ctx.createGain();
-      ng.gain.setValueAtTime(0.11 - i * 0.012, t);
-      ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.016);
-      src.connect(bp);
-      bp.connect(ng);
-      ng.connect(this.masterGain);
-      src.start(t, Math.random() * 1.1, 0.02);
-
-      // Damped metal body knock per ratchet tooth
-      const knock = this.ctx.createOscillator();
-      knock.type = 'triangle';
-      knock.frequency.setValueAtTime(240 + i * 24, t);
-      knock.frequency.exponentialRampToValueAtTime(95, t + 0.018);
-      const kg = this.ctx.createGain();
-      kg.gain.setValueAtTime(0.075, t);
-      kg.gain.exponentialRampToValueAtTime(0.0001, t + 0.02);
-      knock.connect(kg);
-      kg.connect(this.masterGain);
-      knock.start(t);
-      knock.stop(t + 0.024);
-    }
-
-    // 2. Low muffled flywheel / gear-train spin
-    const whirrSrc = this.ctx.createBufferSource();
-    whirrSrc.buffer = this.noiseBuffer;
+    // Realistic Soviet hand-crank dynamo micro-generator («жучок-фонарь»):
+    // Zero white-noise snow crunch — pure mechanical lever click + copper-coil rotor spin!
     const lp = this.ctx.createBiquadFilter();
-    lp.type = 'bandpass';
-    lp.frequency.setValueAtTime(420, now);
-    lp.frequency.exponentialRampToValueAtTime(680, now + 0.07);
-    lp.frequency.exponentialRampToValueAtTime(290, now + 0.17);
+    lp.type = 'lowpass';
+    lp.frequency.value = 780;
     lp.Q.value = 1.6;
+    lp.connect(this.masterGain);
 
-    const wg = this.ctx.createGain();
-    wg.gain.setValueAtTime(0.09, now);
-    wg.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
-    whirrSrc.connect(lp);
-    lp.connect(wg);
-    wg.connect(this.masterGain);
-    whirrSrc.start(now, Math.random() * 0.9, 0.19);
+    // 1. Crisp metal lever press click
+    const click = this.ctx.createOscillator();
+    click.type = 'triangle';
+    click.frequency.setValueAtTime(420, now);
+    click.frequency.exponentialRampToValueAtTime(125, now + 0.02);
+    const cg = this.ctx.createGain();
+    cg.gain.setValueAtTime(0.14, now);
+    cg.gain.exponentialRampToValueAtTime(0.0001, now + 0.024);
+    click.connect(cg);
+    cg.connect(lp);
+    click.start(now);
+    click.stop(now + 0.028);
+
+    // 2. Micro-generator rotor spin-up and coast-down (fundamental + 2nd harmonic)
+    const rotor1 = this.ctx.createOscillator();
+    rotor1.type = 'triangle';
+    rotor1.frequency.setValueAtTime(145, now);
+    rotor1.frequency.exponentialRampToValueAtTime(325, now + 0.085);
+    rotor1.frequency.exponentialRampToValueAtTime(185, now + 0.22);
+    const r1g = this.ctx.createGain();
+    r1g.gain.setValueAtTime(0.001, now);
+    r1g.gain.linearRampToValueAtTime(0.12, now + 0.025);
+    r1g.gain.exponentialRampToValueAtTime(0.0001, now + 0.23);
+    rotor1.connect(r1g);
+    r1g.connect(lp);
+    rotor1.start(now);
+    rotor1.stop(now + 0.24);
+
+    const rotor2 = this.ctx.createOscillator();
+    rotor2.type = 'sine';
+    rotor2.frequency.setValueAtTime(290, now);
+    rotor2.frequency.exponentialRampToValueAtTime(650, now + 0.085);
+    rotor2.frequency.exponentialRampToValueAtTime(370, now + 0.22);
+    const r2g = this.ctx.createGain();
+    r2g.gain.setValueAtTime(0.001, now);
+    r2g.gain.linearRampToValueAtTime(0.055, now + 0.025);
+    r2g.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+    rotor2.connect(r2g);
+    r2g.connect(lp);
+    rotor2.start(now);
+    rotor2.stop(now + 0.24);
+
+    // 3. Tiny brass gear-teeth ticks along the spin
+    const gearTimes = [0.015, 0.045, 0.078, 0.115];
+    const gearFreqs = [540, 620, 660, 580];
+    for (let i = 0; i < gearTimes.length; i++) {
+      const t = now + gearTimes[i];
+      const tick = this.ctx.createOscillator();
+      tick.type = 'sine';
+      tick.frequency.setValueAtTime(gearFreqs[i], t);
+      tick.frequency.exponentialRampToValueAtTime(gearFreqs[i] * 0.6, t + 0.009);
+      const tg = this.ctx.createGain();
+      tg.gain.setValueAtTime(0.042, t);
+      tg.gain.exponentialRampToValueAtTime(0.0001, t + 0.011);
+      tick.connect(tg);
+      tg.connect(lp);
+      tick.start(t);
+      tick.stop(t + 0.014);
+    }
   }
 
   private playGroundDischarge(): void {
@@ -464,52 +480,76 @@ export class SoundEngine {
     if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
 
-    // 1. Heavy industrial breaker slam (muffled low-mid mechanical impact)
-    const slam = this.ctx.createOscillator();
-    slam.type = 'triangle';
-    slam.frequency.setValueAtTime(145, now);
-    slam.frequency.exponentialRampToValueAtTime(38, now + 0.11);
-    const slamLp = this.ctx.createBiquadFilter();
-    slamLp.type = 'lowpass';
-    slamLp.frequency.value = 260;
-    const slamG = this.ctx.createGain();
-    slamG.gain.setValueAtTime(0.75, now);
-    slamG.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
-    slam.connect(slamLp);
-    slamLp.connect(slamG);
-    slamG.connect(this.masterGain);
-    slam.start(now);
-    slam.stop(now + 0.16);
+    // Warm soft-clipping saturator so heavy bass hits hard even on small phone speakers!
+    const shaper = this.ctx.createWaveShaper();
+    const curve = new Float32Array(256);
+    for (let i = 0; i < 256; i++) {
+      const x = (i * 2) / 256 - 1;
+      curve[i] = Math.tanh(x * 2.4);
+    }
+    shaper.curve = curve;
 
-    // 2. Deep muffled high-voltage shunt rumble (NO thin high-pitched fizz)
+    const bassLp = this.ctx.createBiquadFilter();
+    bassLp.type = 'lowpass';
+    bassLp.frequency.setValueAtTime(240, now);
+    bassLp.frequency.exponentialRampToValueAtTime(95, now + 0.65);
+    bassLp.Q.value = 1.1;
+    shaper.connect(bassLp);
+    bassLp.connect(this.masterGain);
+
+    // 1. Massive sub-bass drop (86 -> 26 Hz)
+    const sub = this.ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(86, now);
+    sub.frequency.exponentialRampToValueAtTime(26, now + 0.7);
+    const subG = this.ctx.createGain();
+    subG.gain.setValueAtTime(1.15, now);
+    subG.gain.exponentialRampToValueAtTime(0.0001, now + 0.76);
+    sub.connect(subG);
+    subG.connect(shaper);
+    sub.start(now);
+    sub.stop(now + 0.78);
+
+    // 2. Thick punchy bass harmonic body (138 -> 44 Hz) — gives chesty weight on phones
+    const body = this.ctx.createOscillator();
+    body.type = 'triangle';
+    body.frequency.setValueAtTime(138, now);
+    body.frequency.exponentialRampToValueAtTime(44, now + 0.52);
+    const bodyG = this.ctx.createGain();
+    bodyG.gain.setValueAtTime(0.85, now);
+    bodyG.gain.exponentialRampToValueAtTime(0.0001, now + 0.58);
+    body.connect(bodyG);
+    bodyG.connect(shaper);
+    body.start(now);
+    body.stop(now + 0.6);
+
+    // 3. Heavy switchgear contactor slam (180 -> 48 Hz)
+    const slam = this.ctx.createOscillator();
+    slam.type = 'sine';
+    slam.frequency.setValueAtTime(180, now);
+    slam.frequency.exponentialRampToValueAtTime(48, now + 0.12);
+    const slamG = this.ctx.createGain();
+    slamG.gain.setValueAtTime(0.85, now);
+    slamG.gain.exponentialRampToValueAtTime(0.0001, now + 0.15);
+    slam.connect(slamG);
+    slamG.connect(shaper);
+    slam.start(now);
+    slam.stop(now + 0.17);
+
+    // 4. Deep muffled earth-shunt rumble (very dark lowpass noise)
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
     const lp = this.ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(520, now);
-    lp.frequency.exponentialRampToValueAtTime(105, now + 0.58);
-    lp.Q.value = 1.3;
-
+    lp.frequency.setValueAtTime(340, now);
+    lp.frequency.exponentialRampToValueAtTime(72, now + 0.62);
     const ng = this.ctx.createGain();
-    ng.gain.setValueAtTime(0.62, now);
-    ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.65);
+    ng.gain.setValueAtTime(0.52, now);
+    ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.68);
     src.connect(lp);
     lp.connect(ng);
     ng.connect(this.masterGain);
-    src.start(now, 0, 0.68);
-
-    // 3. Massive sub-bass earth discharge drop
-    const sub = this.ctx.createOscillator();
-    sub.type = 'sine';
-    sub.frequency.setValueAtTime(76, now);
-    sub.frequency.exponentialRampToValueAtTime(22, now + 0.62);
-    const subG = this.ctx.createGain();
-    subG.gain.setValueAtTime(0.9, now);
-    subG.gain.exponentialRampToValueAtTime(0.0001, now + 0.68);
-    sub.connect(subG);
-    subG.connect(this.masterGain);
-    sub.start(now);
-    sub.stop(now + 0.72);
+    src.start(now, 0, 0.72);
   }
 
   private playJumperBlowout(): void {

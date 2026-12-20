@@ -2350,6 +2350,14 @@ function drawHowToScreen(ctx: CanvasRenderingContext2D): void {
     y += h + 8;
   }
 
+  drawButton(
+    ctx,
+    LAYOUT.howtoReplayTutBtn,
+    tr('ПРОЙТИ ОБУЧЕНИЕ (НОЧЬ 1)', 'PLAY TUTORIAL (NIGHT 1)'),
+    '#2a2417',
+    '#ebd07a',
+    13.5
+  );
   drawButton(ctx, LAYOUT.backBtn, tr('НАЗАД В МЕНЮ', 'BACK TO MENU'), '#243033', '#d4e0db', 15);
   ctx.restore();
 }
