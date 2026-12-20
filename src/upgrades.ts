@@ -6,6 +6,7 @@ export interface UpgradeDef {
   color: string;
   title: () => string;
   desc: () => string;
+  tradeoff?: () => string;
 }
 
 export function createDefaultModifiers(): EndlessModifiers {
@@ -17,7 +18,14 @@ export function createDefaultModifiers(): EndlessModifiers {
     jumperHeatMult: 1.0,
     silenceWindowBonus: 0,
     syncQuotaBonus: 0,
-    maxSpareFuses: 6
+    maxSpareFuses: 6,
+    autoBreaker: false,
+    thermocouple: false,
+    sacrificialFuse: false,
+    latrShunt: false,
+    anomalyRateMult: 1.0,
+    driftMult: 1.0,
+    offSyncQuotaMult: 1.0
   };
 }
 
@@ -69,6 +77,42 @@ export const UPGRADE_POOL: UpgradeDef[] = [
     color: '#57c96b',
     title: () => tr('РЕМКОМПЛЕКТ ЩИТА', 'CABINET REPAIR KIT'),
     desc: () => tr('Восстанавливает защиту щита (+1) и +1 пробку', 'Restores +1 Cabinet Integrity & +1 spare fuse')
+  },
+  // Stage 2 Roguelite Synergy Modules with Trade-offs
+  {
+    id: 'auto_breaker',
+    color: '#f07c41',
+    title: () => tr('АВТОМАТ АП-50', 'AP-50 BREAKER'),
+    desc: () => tr('+ Сам отключает линию при 92% нагрева пробки', '+ Auto-trips circuit at 92% stress before fuse blows'),
+    tradeoff: () => tr('− Шум аномалии растет на 10% быстрее', '− Anomaly noise builds 10% faster')
+  },
+  {
+    id: 'thermocouple',
+    color: '#ff9642',
+    title: () => tr('ТЕРМОПАРА ЖУЧКА', 'JUMPER THERMOCOUPLE'),
+    desc: () => tr('+ Горячий жучок: +25% к плану ВСЕХ линий и -20% нагрева', '+ Hot jumper: +25% ALL circuits plan & -20% heat'),
+    tradeoff: () => tr('− Лимит запасных пробок -1', '− Max spare fuse capacity -1')
+  },
+  {
+    id: 'stealth_coil',
+    color: '#79d2f2',
+    title: () => tr('КОНТУР «ШТИЛЬ»', '"STILLNESS" COIL'),
+    desc: () => tr('+ Аномалия -25%, окно Тишины +0.4с', '+ Anomaly -25%, Silence window +0.4s'),
+    tradeoff: () => tr('− Скорость плана без 50 Гц ниже на 10%', '− Plan speed -10% when off 50 Hz')
+  },
+  {
+    id: 'sacrificial_fuse',
+    color: '#e6655a',
+    title: () => tr('ЖЕРТВЕННЫЕ ПРОБКИ', 'SACRIFICIAL FUSES'),
+    desc: () => tr('+ Сгорание пробки сбрасывает -22% шума и +25% фонаря', '+ Blown fuse vents -22% noise & +25% flashlight'),
+    tradeoff: () => tr('− Пробки греются на 15% быстрее', '− Fuses heat up 15% faster')
+  },
+  {
+    id: 'latr_shunt',
+    color: '#5de08d',
+    title: () => tr('ШУНТ ЛАТР 50 Гц', '50 Hz LATR SHUNT'),
+    desc: () => tr('+ На 50 Гц пробки остывают ×2 и шум медленно тает', '+ At 50 Hz fuses cool ×2 & noise slowly decays'),
+    tradeoff: () => tr('− Дрейф частоты скважины сильнее на 20%', '− Borehole frequency drift +20% stronger')
   }
 ];
 
@@ -96,6 +140,16 @@ export function rollSupplyChoices(state: GameState): UpgradeId[] {
         return m.silenceWindowBonus < 0.99;
       case 'grid_stabilizer':
         return m.syncQuotaBonus < 0.44;
+      case 'auto_breaker':
+        return !m.autoBreaker;
+      case 'thermocouple':
+        return !m.thermocouple;
+      case 'stealth_coil':
+        return m.anomalyRateMult > 0.78;
+      case 'sacrificial_fuse':
+        return !m.sacrificialFuse;
+      case 'latr_shunt':
+        return !m.latrShunt;
       default:
         return true;
     }
@@ -138,6 +192,29 @@ export function applySupplyUpgrade(state: GameState, id: UpgradeId): void {
       state.integrity = Math.min(3, state.integrity + 1);
       state.glassCracks = Math.max(0, 3 - state.integrity);
       state.spareFuses = Math.min(m.maxSpareFuses, state.spareFuses + 1);
+      break;
+    case 'auto_breaker':
+      m.autoBreaker = true;
+      m.anomalyRateMult *= 1.1;
+      break;
+    case 'thermocouple':
+      m.thermocouple = true;
+      m.jumperHeatMult = Math.max(0.3, m.jumperHeatMult * 0.8);
+      m.maxSpareFuses = Math.max(3, m.maxSpareFuses - 1);
+      state.spareFuses = Math.min(m.maxSpareFuses, state.spareFuses);
+      break;
+    case 'stealth_coil':
+      m.anomalyRateMult *= 0.75;
+      m.silenceWindowBonus = Math.min(1.2, m.silenceWindowBonus + 0.4);
+      m.offSyncQuotaMult *= 0.9;
+      break;
+    case 'sacrificial_fuse':
+      m.sacrificialFuse = true;
+      m.fuseStressMult *= 1.15;
+      break;
+    case 'latr_shunt':
+      m.latrShunt = true;
+      m.driftMult *= 1.2;
       break;
   }
 }

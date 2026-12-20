@@ -116,6 +116,10 @@ function applyAndPersistSettings(): void {
   saveSettings(ui.settings);
 }
 
+function pointInRectPadded(px: number, py: number, r: { x: number; y: number; w: number; h: number }, padX: number, padY: number): boolean {
+  return px >= r.x - padX && px <= r.x + r.w + padX && py >= r.y - padY && py <= r.y + r.h + padY;
+}
+
 function updateSliderValue(kind: 'master' | 'hum', vx: number): void {
   const rect = kind === 'master' ? LAYOUT.settingMasterSlider : LAYOUT.settingHumSlider;
   const val = Math.max(0, Math.min(1, (vx - rect.x) / rect.w));
@@ -237,11 +241,13 @@ function onPointerDown(e: PointerEvent): void {
     if (pointInRect(p.x, p.y, LAYOUT.muteBtn)) {
       ui.muted = !ui.muted;
       sound.setMuted(ui.muted);
+      if (!ui.muted) sound.playUiClick();
       return;
     }
     if (pointInRect(p.x, p.y, LAYOUT.inGamePauseBtn)) {
       state.mode = 'paused';
       ui.dragTool = 'none';
+      sound.playUiClick();
       haptic.latrTick();
       return;
     }
@@ -251,6 +257,7 @@ function onPointerDown(e: PointerEvent): void {
       pointInRect(p.x, p.y, LAYOUT.tutorialSkipBtn)
     ) {
       skipTutorial(state);
+      sound.playUiClick();
       haptic.latrTick();
       return;
     }
@@ -259,18 +266,23 @@ function onPointerDown(e: PointerEvent): void {
   // Main Menu navigation
   if (state.mode === 'menu') {
     if (pointInRect(p.x, p.y, LAYOUT.menuPlayBtn)) {
+      sound.playUiClick(true);
       startNight(ui.unlockedNight);
     } else if (pointInRect(p.x, p.y, LAYOUT.menuEndlessBtn)) {
+      sound.playUiClick(true);
       startEndlessRun();
     } else if (pointInRect(p.x, p.y, LAYOUT.menuHowToBtn)) {
       state.mode = 'howto';
+      sound.playUiClick();
       haptic.latrTick();
     } else if (pointInRect(p.x, p.y, LAYOUT.menuSettingsBtn)) {
       ui.settingsReturnMode = 'menu';
       state.mode = 'settings';
+      sound.playUiClick();
       haptic.latrTick();
     } else if (ENABLE_DEV_LEVEL_SELECT && pointInRect(p.x, p.y, LAYOUT.menuDevBtn)) {
       state.mode = 'dev_select';
+      sound.playUiClick();
       haptic.latrTick();
     }
     return;
@@ -281,6 +293,7 @@ function onPointerDown(e: PointerEvent): void {
     for (let i = 0; i < state.supplyChoices.length; i++) {
       const card = LAYOUT.supplyCards[i];
       if (card && pointInRect(p.x, p.y, card)) {
+        sound.playUiClick(true);
         applySupplyUpgrade(state, state.supplyChoices[i]);
         advanceEndlessShift();
         return;
@@ -293,15 +306,19 @@ function onPointerDown(e: PointerEvent): void {
   if (state.mode === 'paused') {
     if (pointInRect(p.x, p.y, LAYOUT.pauseResumeBtn)) {
       state.mode = 'playing';
+      sound.playUiClick(true);
       haptic.switchClick();
     } else if (pointInRect(p.x, p.y, LAYOUT.pauseRestartBtn)) {
+      sound.playUiClick(true);
       if (state.runMode === 'endless') startEndlessRun();
       else startNight(state.night);
     } else if (pointInRect(p.x, p.y, LAYOUT.pauseSettingsBtn)) {
       ui.settingsReturnMode = 'paused';
       state.mode = 'settings';
+      sound.playUiClick();
       haptic.latrTick();
     } else if (pointInRect(p.x, p.y, LAYOUT.pauseMenuBtn)) {
+      sound.playUiClick();
       goToMenu();
     }
     return;
@@ -311,32 +328,37 @@ function onPointerDown(e: PointerEvent): void {
   if (state.mode === 'settings') {
     if (pointInRect(p.x, p.y, LAYOUT.backBtn)) {
       state.mode = ui.settingsReturnMode;
+      sound.playUiClick();
       haptic.latrTick();
       return;
     }
-    if (pointInRect(p.x, p.y, LAYOUT.settingMasterSlider)) {
+    if (pointInRectPadded(p.x, p.y, LAYOUT.settingMasterSlider, 24, 18)) {
       activePointerId = e.pointerId;
       canvas.setPointerCapture(e.pointerId);
       pointerMode = 'slider_master';
       updateSliderValue('master', p.x);
+      sound.playUiClick();
       return;
     }
-    if (pointInRect(p.x, p.y, LAYOUT.settingHumSlider)) {
+    if (pointInRectPadded(p.x, p.y, LAYOUT.settingHumSlider, 24, 18)) {
       activePointerId = e.pointerId;
       canvas.setPointerCapture(e.pointerId);
       pointerMode = 'slider_hum';
       updateSliderValue('hum', p.x);
+      sound.playUiClick();
       return;
     }
     if (pointInRect(p.x, p.y, LAYOUT.settingHapticsBtn)) {
       ui.settings.hapticsEnabled = !ui.settings.hapticsEnabled;
       applyAndPersistSettings();
+      sound.playUiClick();
       if (ui.settings.hapticsEnabled) haptic.switchClick();
       return;
     }
     if (pointInRect(p.x, p.y, LAYOUT.settingShakeBtn)) {
       ui.settings.screenShakeEnabled = !ui.settings.screenShakeEnabled;
       applyAndPersistSettings();
+      sound.playUiClick();
       haptic.latrTick();
       return;
     }
@@ -344,10 +366,12 @@ function onPointerDown(e: PointerEvent): void {
       ui.settings.language = ui.settings.language === 'ru' ? 'en' : 'ru';
       applyAndPersistSettings();
       state.statusMessageTimer = 0; // Clear stale previous-language ticker message
+      sound.playUiClick();
       haptic.latrTick();
       return;
     }
     if (pointInRect(p.x, p.y, LAYOUT.settingReplayTutBtn)) {
+      sound.playUiClick(true);
       resetTutorialDone();
       startNight(1);
       return;
@@ -357,6 +381,7 @@ function onPointerDown(e: PointerEvent): void {
       if (pointInRect(p.x, p.y, LAYOUT.settingLatrBtns[i])) {
         ui.settings.latrSensitivity = levels[i];
         applyAndPersistSettings();
+        sound.playUiClick();
         haptic.latrTick();
         return;
       }
@@ -368,6 +393,7 @@ function onPointerDown(e: PointerEvent): void {
   if (state.mode === 'howto') {
     if (pointInRect(p.x, p.y, LAYOUT.backBtn)) {
       state.mode = 'menu';
+      sound.playUiClick();
       haptic.latrTick();
     }
     return;
@@ -377,11 +403,13 @@ function onPointerDown(e: PointerEvent): void {
   if (state.mode === 'dev_select') {
     if (pointInRect(p.x, p.y, LAYOUT.backBtn)) {
       state.mode = 'menu';
+      sound.playUiClick();
       haptic.latrTick();
       return;
     }
     for (let i = 0; i < LAYOUT.devNightCards.length; i++) {
       if (pointInRect(p.x, p.y, LAYOUT.devNightCards[i])) {
+        sound.playUiClick(true);
         startNight(i + 1);
         return;
       }
@@ -392,6 +420,7 @@ function onPointerDown(e: PointerEvent): void {
   // Victory / Game Over screens
   if (state.mode === 'victory' || state.mode === 'gameover') {
     if (pointInRect(p.x, p.y, LAYOUT.overlayPrimaryBtn)) {
+      sound.playUiClick(true);
       if (state.mode === 'victory') {
         const nextNight = Math.min(NIGHTS.length, state.night + 1);
         startNight(nextNight);
@@ -401,6 +430,7 @@ function onPointerDown(e: PointerEvent): void {
         startNight(state.night);
       }
     } else if (pointInRect(p.x, p.y, LAYOUT.overlayMenuBtn)) {
+      sound.playUiClick();
       goToMenu();
     }
     return;
@@ -597,6 +627,7 @@ canvas.addEventListener('pointercancel', onPointerUp);
 window.addEventListener('resize', resizeCanvas);
 window.visualViewport?.addEventListener('resize', resizeCanvas);
 window.addEventListener('androidBack', () => {
+  sound.playUiClick();
   if (state.mode === 'playing') {
     state.mode = 'paused';
     ui.dragTool = 'none';
@@ -635,7 +666,7 @@ function loop(now: number): void {
     }
   }
 
-  if (state.events.fuseBlow) haptic.fuseBlow();
+  if (state.events.fuseBlow || state.events.jumperBlowout) haptic.fuseBlow();
   if (state.events.anomalyStrike) haptic.anomalyStrike();
   if (state.events.sabotageFlip) haptic.switchClick();
   if (state.events.eventSuccess) haptic.fuseAction();

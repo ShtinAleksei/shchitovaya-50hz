@@ -300,6 +300,11 @@ export function renderGame(
     drawGlassCracks(ctx, LAYOUT.gauges[0], 2);
   }
 
+  // Stage 2: Condensation fog on gauge glass when VENT is off
+  if (state.fogLevel > 0.12) {
+    drawGaugeFog(ctx, state.fogLevel);
+  }
+
   // 6. 3 Fuse Sockets (Гнезда пробок)
   for (let i = 0; i < state.fuses.length; i++) {
     const isArcTarget =
@@ -343,8 +348,11 @@ export function renderGame(
     }
   }
 
-  // 12b. Backlit top HUD & status ticker ALWAYS crisp above darkness veil!
+  // 12b. Backlit top HUD, active-threat icon strip & status ticker ALWAYS crisp above darkness veil!
   drawTopHud(ctx, state, ui.muted);
+  if (state.mode === 'playing') {
+    drawThreatStrip(ctx, state);
+  }
   drawTicker(ctx, state);
 
   // 12c. Interactive Night 1 tutorial highlight arrows
@@ -600,26 +608,129 @@ function drawCabinetNameplates(ctx: CanvasRenderingContext2D): void {
   drawNameplate(ctx, 14, dividerY + 5, 174, 14, tr('ПОТРЕБИТЕЛИ СТАНЦИИ', 'STATION CIRCUITS'));
 }
 
+function drawThreatStrip(ctx: CanvasRenderingContext2D, state: GameState): void {
+  const pills: Array<{ text: string; bg: string; fg: string; border: string }> = [];
+
+  if (state.surgeWarningTimer > 0) {
+    pills.push({
+      text: tr('⚡ СКАЧОК', '⚡ SURGE'),
+      bg: 'rgba(65, 24, 16, 0.92)',
+      fg: '#ff9466',
+      border: '#e85a35'
+    });
+  }
+  if (state.fuses.some((f) => f.lockTimer > 0)) {
+    pills.push({
+      text: tr('КЗ ФАЗЫ', 'LOCKOUT'),
+      bg: 'rgba(68, 18, 16, 0.92)',
+      fg: '#ff7061',
+      border: '#d93d2b'
+    });
+  }
+  if (state.waterLevel > 0.38) {
+    pills.push({
+      text: tr('ВОДА', 'WATER'),
+      bg: 'rgba(14, 38, 52, 0.92)',
+      fg: '#7fd4ff',
+      border: '#3f9ec9'
+    });
+  }
+  if (state.fogLevel > 0.38) {
+    pills.push({
+      text: tr('ПАР', 'FOG'),
+      bg: 'rgba(26, 40, 42, 0.92)',
+      fg: '#bfe0e6',
+      border: '#6d949c'
+    });
+  }
+  if (state.fuses.some((f) => f.status === 'jumper' && f.heat > 0.3)) {
+    pills.push({
+      text: tr('ЖУЧ +40%', 'WIRE +40%'),
+      bg: 'rgba(62, 34, 14, 0.92)',
+      fg: '#ffb259',
+      border: '#d97e29'
+    });
+  }
+  if (state.consumers.some((c) => !c.disabled && c.id === 'airlock' && c.powered)) {
+    pills.push({
+      text: tr('ШЛЮЗ ✓', 'SEAL ✓'),
+      bg: 'rgba(18, 40, 24, 0.88)',
+      fg: '#78db89',
+      border: '#3e8c4c'
+    });
+  }
+
+  if (pills.length === 0) return;
+
+  ctx.save();
+  ctx.font = 'bold 8px monospace';
+  ctx.textAlign = 'center';
+  const y = LAYOUT.corridor.h - 18;
+  const h = 14;
+  const gap = 5;
+  const widths = pills.map((p) => Math.max(44, Math.ceil(ctx.measureText(p.text).width) + 12));
+  const totalW = widths.reduce((a, b) => a + b, 0) + gap * (pills.length - 1);
+  let x = Math.round((VIRTUAL_W - totalW) / 2);
+
+  for (let i = 0; i < pills.length; i++) {
+    const p = pills[i];
+    const w = widths[i];
+    ctx.fillStyle = p.bg;
+    roundRect(ctx, x, y, w, h, 3);
+    ctx.fill();
+    ctx.strokeStyle = p.border;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = p.fg;
+    ctx.fillText(p.text, x + w / 2, y + 10);
+    x += w + gap;
+  }
+  ctx.restore();
+}
+
+function drawGaugeFog(ctx: CanvasRenderingContext2D, fogLevel: number): void {
+  const alpha = Math.min(0.74, (fogLevel - 0.1) * 0.82);
+  ctx.save();
+  for (const g of LAYOUT.gauges) {
+    const r = g.r - 6;
+    const grad = ctx.createRadialGradient(g.x - 8, g.y - 8, 6, g.x, g.y, r);
+    grad.addColorStop(0, `rgba(182, 206, 204, ${alpha * 0.55})`);
+    grad.addColorStop(0.6, `rgba(145, 174, 174, ${alpha * 0.88})`);
+    grad.addColorStop(1, `rgba(105, 132, 134, ${alpha})`);
+    ctx.beginPath();
+    ctx.arc(g.x, g.y, r, 0, Math.PI * 2);
+    ctx.fillStyle = grad;
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 function drawTicker(ctx: CanvasRenderingContext2D, state: GameState): void {
   const t = LAYOUT.ticker;
   const ev = state.activeEvent;
+  // Diegetic horror: explicit cyan Silence banner ONLY on Night 1 Campaign!
+  const showSilenceHint =
+    state.silenceActive && state.runMode === 'campaign' && state.night === 1;
+  const diegeticSilence = state.silenceActive && !showSilenceHint;
 
   const isCalmWindow = ev?.kind === 'calm_window';
-  ctx.fillStyle = state.silenceActive
+  ctx.fillStyle = showSilenceHint
     ? '#0d1c24'
-    : isCalmWindow
-      ? '#102419'
-      : ev
-        ? '#1f180e'
-        : '#0f1314';
+    : diegeticSilence
+      ? '#090c0e'
+      : isCalmWindow
+        ? '#102419'
+        : ev
+          ? '#1f180e'
+          : '#0f1314';
   roundRect(ctx, t.x, t.y, t.w, t.h, 3);
   ctx.fill();
 
-  if (state.silenceActive) {
+  if (showSilenceHint) {
     const rem = Math.max(0, state.silenceTimer / state.silenceDuration);
     ctx.fillStyle = 'rgba(95, 205, 255, 0.36)';
     ctx.fillRect(t.x + 1, t.y + 1, (t.w - 2) * rem, t.h - 2);
-  } else if (ev) {
+  } else if (ev && !diegeticSilence) {
     if (ev.progress > 0) {
       ctx.fillStyle = isCalmWindow ? 'rgba(82, 214, 118, 0.32)' : 'rgba(72, 175, 92, 0.34)';
       ctx.fillRect(t.x + 1, t.y + 1, (t.w - 2) * Math.min(1, ev.progress), t.h - 4);
@@ -630,8 +741,8 @@ function drawTicker(ctx: CanvasRenderingContext2D, state: GameState): void {
   }
 
   drawBevelBox(ctx, t.x, t.y, t.w, t.h, 3, true);
-  if (state.silenceActive || ev) {
-    ctx.strokeStyle = state.silenceActive ? '#5bb7d9' : isCalmWindow ? '#5de07d' : '#d9a441';
+  if (showSilenceHint || (ev && !diegeticSilence)) {
+    ctx.strokeStyle = showSilenceHint ? '#5bb7d9' : isCalmWindow ? '#5de07d' : '#d9a441';
     ctx.lineWidth = 1.2;
     roundRect(ctx, t.x, t.y, t.w, t.h, 3);
     ctx.stroke();
@@ -639,45 +750,49 @@ function drawTicker(ctx: CanvasRenderingContext2D, state: GameState): void {
 
   const ideal50 = state.syncStreak >= 4.0;
   const isWhisper = !state.silenceActive && !ev && state.whisperTimer > 0;
-  const text = state.silenceActive
+  const text = showSilenceHint
     ? tr(
         `ТИШИНА! ОБЕСТОЧЬ ЩИТ ИЛИ СБРОС (${state.silenceTimer.toFixed(1)}с)`,
         `SILENCE! CUT POWER OR GROUND DROP (${state.silenceTimer.toFixed(1)}s)`
       )
-    : ev
-      ? `${ev.title}: ${ev.hint}`
-      : isWhisper
-        ? `/// ${state.whisperText} ///`
-        : state.statusMessageTimer > 0
-          ? state.statusMessage
-          : state.holdPhase
-            ? tr('ПЛАН 100% · УДЕРЖАНИЕ ДО 06:00 (ЧАСЫ ×1.8)', '100% PLAN · HOLD UNTIL 06:00 (CLOCK ×1.8)')
-            : ideal50
-              ? tr('★ ИДЕАЛ 50.0 Гц (×1.35 ПЛАН · ОХЛАЖДЕНИЕ ПРОБОК)', '★ IDEAL 50.0 Hz (×1.35 PLAN · FUSES COOLING)')
-              : state.dynamoCharge >= 0.55
-                ? tr('ЛУЧ ФОНАРЯ СДЕРЖИВАЕТ ТЕНЬ И ТЕМНОТУ', 'FLASHLIGHT BEAM HOLDS BACK SHADOW')
-                : state.inSync50Hz
-                  ? tr('50 Гц СИНХР. (+15% ПЛАН) · ДЕРЖИ ДО 06:00', '50 Hz SYNC (+15% PLAN) · HOLD TO 06:00')
-                  : tr('ПОДСТРОЙ ЛАТР НА 50 Гц · БЕРЕГИ ПРОБКИ', 'DIAL LATR TO 50 Hz · WATCH FUSES');
+    : diegeticSilence
+      ? tr('... 0.0 Гц · НЕТ СИГНАЛА ...', '... 0.0 Hz · NO CARRIER ...')
+      : ev
+        ? `${ev.title}: ${ev.hint}`
+        : isWhisper
+          ? `/// ${state.whisperText} ///`
+          : state.statusMessageTimer > 0
+            ? state.statusMessage
+            : state.holdPhase
+              ? tr('ПЛАН 100% · УДЕРЖАНИЕ ДО 06:00 (ЧАСЫ ×1.8)', '100% PLAN · HOLD UNTIL 06:00 (CLOCK ×1.8)')
+              : ideal50
+                ? tr('★ ИДЕАЛ 50.0 Гц (×1.35 ПЛАН · ОХЛАЖДЕНИЕ ПРОБОК)', '★ IDEAL 50.0 Hz (×1.35 PLAN · FUSES COOLING)')
+                : state.dynamoCharge >= 0.55
+                  ? tr('ЛУЧ ФОНАРЯ СДЕРЖИВАЕТ ТЕНЬ И ТЕМНОТУ', 'FLASHLIGHT BEAM HOLDS BACK SHADOW')
+                  : state.inSync50Hz
+                    ? tr('50 Гц СИНХР. (+15% ПЛАН) · ДЕРЖИ ДО 06:00', '50 Hz SYNC (+15% PLAN) · HOLD TO 06:00')
+                    : tr('ПОДСТРОЙ ЛАТР НА 50 Гц · БЕРЕГИ ПРОБКИ', 'DIAL LATR TO 50 Hz · WATCH FUSES');
 
   ctx.save();
-  ctx.fillStyle = state.silenceActive
+  ctx.fillStyle = showSilenceHint
     ? '#b5f0ff'
-    : isCalmWindow
-      ? '#9cffb3'
-      : ev
-        ? '#f7d582'
-        : isWhisper
-          ? '#e87878'
-          : state.statusMessageTimer > 0
-            ? '#ebd086'
-            : ideal50
-              ? '#7dff9a'
-              : state.dynamoCharge >= 0.55
-                ? '#f5dc78'
-                : state.inSync50Hz
-                  ? '#82d48f'
-                  : '#8c9992';
+    : diegeticSilence
+      ? '#4d5d63'
+      : isCalmWindow
+        ? '#9cffb3'
+        : ev
+          ? '#f7d582'
+          : isWhisper
+            ? '#e87878'
+            : state.statusMessageTimer > 0
+              ? '#ebd086'
+              : ideal50
+                ? '#7dff9a'
+                : state.dynamoCharge >= 0.55
+                  ? '#f5dc78'
+                  : state.inSync50Hz
+                    ? '#82d48f'
+                    : '#8c9992';
   const fitFont = text.length > 54 ? 'bold 8.5px monospace' : 'bold 9.5px monospace';
   ctx.font = fitFont;
   ctx.textAlign = 'center';
@@ -1105,20 +1220,31 @@ function drawFuseSocket(
     ctx.font = 'bold 8px monospace';
     ctx.fillText(tr('ТАП: ВЫНУТЬ', 'TAP: PULL'), cx, r.y + 83);
   } else if (fuse.status === 'empty') {
-    ctx.fillStyle = '#090b0c';
-    ctx.fillRect(cx - 10, r.y + 29, 20, 30);
-    ctx.setLineDash([3, 3]);
-    ctx.strokeStyle = '#ffd670';
-    ctx.lineWidth = 1.6;
-    ctx.strokeRect(cx - 10, r.y + 29, 20, 30);
-    ctx.setLineDash([]);
-    ctx.fillStyle = '#ffd670';
-    ctx.font = 'bold 7.5px monospace';
-    ctx.fillText(
-      spareFuses > 0 ? tr('СЮДА ПРОБКУ', 'DROP FUSE') : tr('СЮДА ЖУЧОК', 'DROP WIRE'),
-      cx,
-      r.y + 83
-    );
+    if (fuse.lockTimer > 0) {
+      ctx.fillStyle = '#291210';
+      ctx.fillRect(cx - 12, r.y + 28, 24, 32);
+      ctx.strokeStyle = '#ff5233';
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(cx - 12, r.y + 28, 24, 32);
+      ctx.fillStyle = '#ff6d52';
+      ctx.font = 'bold 8.5px monospace';
+      ctx.fillText(tr(`КЗ ${Math.ceil(fuse.lockTimer)}с`, `LOCK ${Math.ceil(fuse.lockTimer)}s`), cx, r.y + 83);
+    } else {
+      ctx.fillStyle = '#090b0c';
+      ctx.fillRect(cx - 10, r.y + 29, 20, 30);
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = '#ffd670';
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(cx - 10, r.y + 29, 20, 30);
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#ffd670';
+      ctx.font = 'bold 7.5px monospace';
+      ctx.fillText(
+        spareFuses > 0 ? tr('СЮДА ПРОБКУ', 'DROP FUSE') : tr('СЮДА ЖУЧОК', 'DROP WIRE'),
+        cx,
+        r.y + 83
+      );
+    }
   } else if (fuse.status === 'jumper') {
     const h = fuse.heat;
     const cr = Math.round(215 + h * 40);
@@ -1148,10 +1274,10 @@ function drawFuseSocket(
     ctx.stroke();
 
     ctx.fillStyle = h > 0.65 ? '#ff5533' : '#eb9e52';
-    ctx.font = 'bold 7.5px monospace';
+    ctx.font = 'bold 7.2px monospace';
     ctx.fillText(
-      h > 0.35
-        ? `${tr('ЖУЧ', 'WIRE')} ${Math.round(h * 100)}% ↑`
+      h > 0.3
+        ? `${Math.round(h * 100)}% +40%`
         : `${tr('ЖУЧОК', 'WIRE')} ${Math.round(h * 100)}%`,
       cx,
       r.y + 83
@@ -1665,7 +1791,7 @@ function drawBottomZoneDynamic(ctx: CanvasRenderingContext2D, state: GameState, 
   const gcy = gb.y + 58;
   const ready = state.dischargeCooldown <= 0;
 
-  if (state.silenceActive) {
+  if (state.silenceActive && state.runMode === 'campaign' && state.night === 1) {
     ctx.strokeStyle = '#ff5233';
     ctx.lineWidth = 2.4;
     roundRect(ctx, gb.x + 1, gb.y + 1, gb.w - 2, gb.h - 2, 5);
@@ -1717,6 +1843,25 @@ function drawBottomZoneDynamic(ctx: CanvasRenderingContext2D, state: GameState, 
     gcx,
     gb.y + 115
   );
+
+  // Stage 2: Rising groundwater puddle in bottom tray when PUMP is off
+  if (state.waterLevel > 0.14) {
+    const bt = LAYOUT.bottomTray;
+    const wh = Math.round(state.waterLevel * (bt.h * 0.42));
+    const wy = bt.y + bt.h - wh;
+    const wGrad = ctx.createLinearGradient(0, wy, 0, bt.y + bt.h);
+    wGrad.addColorStop(0, `rgba(42, 118, 148, ${0.18 + state.waterLevel * 0.25})`);
+    wGrad.addColorStop(1, `rgba(12, 48, 66, ${0.35 + state.waterLevel * 0.35})`);
+    ctx.fillStyle = wGrad;
+    ctx.fillRect(bt.x + 3, wy, bt.w - 6, wh - 2);
+    // Subtle shimmering surface line
+    ctx.strokeStyle = `rgba(138, 214, 240, ${0.28 + Math.sin(state.elapsed * 4) * 0.12})`;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(bt.x + 6, wy + 1);
+    ctx.lineTo(bt.x + bt.w - 6, wy + 1);
+    ctx.stroke();
+  }
 
   ctx.restore();
 }
@@ -1786,6 +1931,20 @@ function drawLightingOverlay(ctx: CanvasRenderingContext2D, state: GameState): v
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, VIRTUAL_W, H);
 
+  // Stage 2: Hot Copper Jumper emits warm orange emergency light that pierces blackout!
+  for (let i = 0; i < state.fuses.length; i++) {
+    const f = state.fuses[i];
+    if (f.status === 'jumper' && f.heat > 0.25) {
+      const fc = rectCenter(LAYOUT.fuses[i]);
+      const jGrad = ctx.createRadialGradient(fc.x, fc.y, 4, fc.x, fc.y, 75 + f.heat * 65);
+      jGrad.addColorStop(0, `rgba(255, 132, 46, ${0.35 + f.heat * 0.35})`);
+      jGrad.addColorStop(0.55, `rgba(255, 78, 24, ${0.14 + f.heat * 0.16})`);
+      jGrad.addColorStop(1, 'rgba(255, 60, 15, 0)');
+      ctx.fillStyle = jGrad;
+      ctx.fillRect(fc.x - 140, fc.y - 140, 280, 280);
+    }
+  }
+
   if (ambientDarkness > 0.35) {
     // Crisp phosphor highlight on Dynamo Flashlight so it's always crystal-clear in total blackout
     const db = LAYOUT.dynamoBtn;
@@ -1818,10 +1977,28 @@ function drawLightingOverlay(ctx: CanvasRenderingContext2D, state: GameState): v
 
 function drawSilenceVignette(ctx: CanvasRenderingContext2D, state: GameState): void {
   const urgency = 1 - state.silenceTimer / state.silenceDuration;
-  const pulse = 0.24 + urgency * 0.4;
-  ctx.strokeStyle = `rgba(120, 220, 255, ${pulse})`;
-  ctx.lineWidth = 10 + urgency * 12;
-  ctx.strokeRect(0, 0, VIRTUAL_W, LAYOUT.h);
+  if (state.runMode === 'campaign' && state.night === 1) {
+    // Night 1 onboarding: clear cyan frame
+    const pulse = 0.24 + urgency * 0.4;
+    ctx.strokeStyle = `rgba(120, 220, 255, ${pulse})`;
+    ctx.lineWidth = 10 + urgency * 12;
+    ctx.strokeRect(0, 0, VIRTUAL_W, LAYOUT.h);
+  } else {
+    // Night 2+ & Endless: diegetic cold darkness creeping from the corners (no arcade frame!)
+    const H = LAYOUT.h;
+    const g = ctx.createRadialGradient(
+      VIRTUAL_W / 2,
+      H * 0.46,
+      110 - urgency * 45,
+      VIRTUAL_W / 2,
+      H * 0.46,
+      H * 0.65
+    );
+    g.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    g.addColorStop(1, `rgba(4, 14, 22, ${0.42 + urgency * 0.44})`);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, VIRTUAL_W, H);
+  }
 }
 
 // ---------- MENU, GUIDE, PAUSE, SETTINGS, DEV SELECT & END SCREENS ----------
@@ -1910,7 +2087,7 @@ function drawMainMenu(ctx: CanvasRenderingContext2D, ui: RenderUIState): void {
   ctx.textAlign = 'center';
   ctx.fillStyle = '#5e6b66';
   ctx.font = '10px monospace';
-  ctx.fillText(tr('v0.2-beta · ИГРАЙ СО ЗВУКОМ', 'v0.2-beta · PLAY WITH AUDIO'), cx, H - LAYOUT.safeBottom - 14);
+  ctx.fillText(tr('v0.3-beta · ИГРАЙ СО ЗВУКОМ', 'v0.3-beta · PLAY WITH AUDIO'), cx, H - LAYOUT.safeBottom - 14);
   ctx.restore();
 }
 
@@ -1967,12 +2144,18 @@ function drawSupplyBoxScreen(ctx: CanvasRenderingContext2D, state: GameState, ui
 
     ctx.textAlign = 'left';
     ctx.fillStyle = '#f2ede0';
-    ctx.font = 'bold 14px monospace';
-    ctx.fillText(def.title(), r.x + 26, r.y + 38);
+    ctx.font = 'bold 13.5px monospace';
+    ctx.fillText(def.title(), r.x + 24, r.y + 28);
 
-    ctx.fillStyle = '#b4c2bb';
-    ctx.font = '11px monospace';
-    wrapLeftText(ctx, def.desc(), r.x + 26, r.y + 62, r.w - 40, 17);
+    ctx.fillStyle = def.tradeoff ? '#9de6a8' : '#b4c2bb';
+    ctx.font = '10.5px monospace';
+    wrapLeftText(ctx, def.desc(), r.x + 24, r.y + 49, r.w - 36, 15);
+
+    if (def.tradeoff) {
+      ctx.fillStyle = '#e89072';
+      ctx.font = '10px monospace';
+      wrapLeftText(ctx, def.tradeoff(), r.x + 24, r.y + 84, r.w - 36, 14);
+    }
   }
 
   ctx.textAlign = 'center';
@@ -2017,130 +2200,154 @@ function drawHowToScreen(ctx: CanvasRenderingContext2D): void {
   ctx.fillRect(0, 0, VIRTUAL_W, H);
 
   const cx = VIRTUAL_W / 2;
-  const startY = LAYOUT.safeTop + 34;
+  const startY = LAYOUT.safeTop + 28;
   ctx.textAlign = 'center';
   ctx.fillStyle = '#e8e0c8';
-  ctx.font = 'bold 21px monospace';
-  ctx.fillText(tr('ИНСТРУКЦИЯ ДЕЖУРНОГО', 'OPERATOR MANUAL'), cx, startY);
+  ctx.font = 'bold 19px monospace';
+  ctx.fillText(tr('СХЕМА ЩИТА И ИНСТРУКЦИЯ', 'PANEL SCHEMATIC & MANUAL'), cx, startY);
+
+  // Visual Phase Bus Schematic Card
+  const schY = startY + 14;
+  const schH = 92;
+  ctx.fillStyle = '#111617';
+  roundRect(ctx, 18, schY, VIRTUAL_W - 36, schH, 6);
+  ctx.fill();
+  drawBevelBox(ctx, 18, schY, VIRTUAL_W - 36, schH, 6, true);
+
+  const cols = [
+    { x: 76, phase: tr('Ф1 · A', 'F1 · A'), color: PHASE_COLORS[0], load: tr('НАСОС', 'PUMP'), role: tr('осушает щит', 'drains water') },
+    { x: 195, phase: tr('Ф2 · B', 'F2 · B'), color: PHASE_COLORS[1], load: tr('ШЛЮЗ + ВЕНТ', 'AIRLOCK + VENT'), role: tr('дверь + пар', 'seal + fog') },
+    { x: 314, phase: tr('Ф3 · C', 'F3 · C'), color: PHASE_COLORS[2], load: tr('СЕРВЕР', 'SERVER'), role: tr('прогноз +2.5с', 'warn +2.5s') }
+  ];
+  for (const col of cols) {
+    // Fuse box
+    ctx.fillStyle = '#192021';
+    roundRect(ctx, col.x - 32, schY + 10, 64, 20, 3);
+    ctx.fill();
+    ctx.strokeStyle = col.color;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.fillStyle = col.color;
+    ctx.font = 'bold 9.5px monospace';
+    ctx.fillText(col.phase, col.x, schY + 23);
+
+    // Bus wire down
+    ctx.strokeStyle = col.color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(col.x, schY + 30);
+    ctx.lineTo(col.x, schY + 48);
+    ctx.stroke();
+
+    // Consumer box
+    ctx.fillStyle = '#161c1d';
+    roundRect(ctx, col.x - 46, schY + 48, 92, 34, 3);
+    ctx.fill();
+    ctx.strokeStyle = '#394542';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#e5ece6';
+    ctx.font = 'bold 8.5px monospace';
+    ctx.fillText(col.load, col.x, schY + 62);
+    ctx.fillStyle = '#8fa39b';
+    ctx.font = '7.5px monospace';
+    ctx.fillText(col.role, col.x, schY + 75);
+  }
 
   const cards: Array<{ title: string; color: string; lines: string[] }> =
     getLanguage() === 'en'
       ? [
           {
-            title: '1. SHIFT GOAL',
+            title: '1. SHIFT GOAL & CIRCUITS',
             color: '#68d47b',
             lines: [
-              'Survive until 06:00 with at least 85% of',
-              'the power plan done. At 100%, the shift',
-              'clock accelerates (x1.8) until relief.'
+              'Reach 06:00 with 85%+ plan (100% = clock x1.8).',
+              'Each circuit matters: PUMP drains water, VENT clears',
+              'gauge fog, AIRLOCK halves sabotage, SERVER warns early.'
             ]
           },
           {
-            title: '2. FUSE SOCKETS (PHASES A · B · C)',
+            title: '2. FUSES & COPPER JUMPER (+40% PLAN)',
             color: '#f2c96d',
             lines: [
-              '3 holders above switches protect phases.',
-              'If a fuse blows under overload:',
-              'TAP blown fuse (pull) → DRAG a spare',
-              'fuse from bottom tray into empty socket.'
+              'TAP blown fuse to pull → DRAG spare fuse or COPPER WIRE.',
+              'Hot Jumper boosts plan +40% & lights the dark, but at',
+              '100% heat blows out (-1 Shield & 10s phase lockout).'
             ]
           },
           {
-            title: '3. COPPER JUMPER WIRE',
-            color: '#e89d54',
-            lines: [
-              'Emergency bypass when fuses run out.',
-              'Drag into an empty socket: it NEVER',
-              'blows, but heats up red-hot—cut its',
-              'phase before it sets the cabinet on fire!'
-            ]
-          },
-          {
-            title: '4. LATR (50 Hz) & DYNAMO FLASHLIGHT',
+            title: '3. LATR (50 Hz) & DYNAMO FLASHLIGHT',
             color: '#7cc7e8',
             lines: [
-              '• Dial LATR to hold 50 Hz (+15% plan).',
-              '• Pump FLASHLIGHT in darkness to read',
-              '  gauges and repel the corridor Shadow.'
+              '• Hold 50 Hz on LATR for +15%..+35% plan & cooler fuses.',
+              '• Pump FLASHLIGHT in darkness to repel the Shadow.'
             ]
           },
           {
-            title: '5. SILENCE COLLAPSE & GROUND DROP',
+            title: '4. SILENCE COLLAPSE (LISTEN CLOSELY!)',
             color: '#ff6b57',
             lines: [
-              'If the 50 Hz hum suddenly cuts dead,',
-              'cut ALL switches OR hit RED GROUND DROP!'
+              'When the 50 Hz hum cuts dead, cut ALL switches OR hit',
+              'RED GROUND DROP! From Night 2+ there is NO text alert.'
             ]
           }
         ]
       : [
           {
-            title: '1. ЦЕЛЬ СМЕНЫ',
+            title: '1. ЦЕЛЬ СМЕНЫ И РОЛИ КОНТУРОВ',
             color: '#68d47b',
             lines: [
-              'Продержись до 06:00 утра и набери 85%+',
-              'плана питания на потребителях. При 100%',
-              'плана часы ускоряются (×1.8) до пересменки.'
+              'Доживи до 06:00 с 85%+ плана (при 100% часы ×1.8).',
+              'НАСОС откачивает воду, ВЕНТ снимает пар с приборов,',
+              'ШЛЮЗ режет саботаж вдвое, СЕРВЕР дает ранний прогноз.'
             ]
           },
           {
-            title: '2. ГНЕЗДА ПРОБОК (ФАЗЫ A · B · C)',
+            title: '2. ПРОБКИ И МЕДНЫЙ «ЖУЧОК» (+40% ПЛАН)',
             color: '#f2c96d',
             lines: [
-              '3 держателя над тумблерами – гнезда пробок.',
-              'От перегруза пробка сгорает:',
-              'ТАП по сгоревшей (вынуть) → ТЯНИ новую',
-              'пробку из лотка снизу в пустое гнездо.'
+              'ТАП по сгоревшей пробке → ТЯНИ новую или ЖУЧОК.',
+              'Горячий жучок ускоряет план (+40%) и светит в темноте,',
+              'но на 100% дает пробой (-1 защита и КЗ фазы на 10с).'
             ]
           },
           {
-            title: '3. ЧТО ТАКОЕ «ЖУЧОК» (МЕДЬ)?',
-            color: '#e89d54',
-            lines: [
-              'Аварийная медная проволока вместо пробки.',
-              'Тяни её в пустое гнездо, если пробки',
-              'кончились! Не перегорает от тока, но',
-              'раскаляется – отключай фазу, иначе пожар.'
-            ]
-          },
-          {
-            title: '4. ЛАТР И ДИНАМО-ФОНАРЬ',
+            title: '3. ЛАТР (50 Гц) И ДИНАМО-ФОНАРЬ',
             color: '#7cc7e8',
             lines: [
-              '• ЛАТР держит 50 Гц (+15% к скорости плана).',
-              '• ФОНАРЬ освещает темный щит, тормозит',
-              '  аномалию, блокирует саботаж и гонит Тень!'
+              '• Держи 50 Гц (+15%..+35% к плану и остывание пробок).',
+              '• Качай ФОНАРЬ в темноте – он гонит Тень и саботаж.'
             ]
           },
           {
-            title: '5. РЕЗКАЯ ТИШИНА И «СБРОС НА ЗЕМЛЮ»',
+            title: '4. РЕЗКАЯ ТИШИНА (СЛУШАЙ ГУЛ!)',
             color: '#ff6b57',
             lines: [
-              'Если гул резко пропал – за ~1.8с выключи',
-              'все тумблеры ИЛИ жми красную кнопку СБРОС!'
+              'Пропал гул 50 Гц – мигом руби ВСЕ тумблеры или жми',
+              'СБРОС НА ЗЕМЛЮ! Со 2-й ночи текстовых подсказок нет.'
             ]
           }
         ];
 
-  let y = startY + 24;
+  let y = schY + schH + 10;
   ctx.textAlign = 'left';
   for (const card of cards) {
-    const h = 30 + card.lines.length * 16.5;
+    const h = 26 + card.lines.length * 15.5;
     ctx.fillStyle = '#121718';
     roundRect(ctx, 18, y, VIRTUAL_W - 36, h, 6);
     ctx.fill();
     drawBevelBox(ctx, 18, y, VIRTUAL_W - 36, h, 6, true);
 
     ctx.fillStyle = card.color;
-    ctx.font = 'bold 11px monospace';
-    ctx.fillText(card.title, 30, y + 19);
+    ctx.font = 'bold 10.5px monospace';
+    ctx.fillText(card.title, 28, y + 17);
 
     ctx.fillStyle = '#c2ccc6';
-    ctx.font = '11px monospace';
+    ctx.font = '10px monospace';
     card.lines.forEach((line, i) => {
-      ctx.fillText(line, 30, y + 37 + i * 16.5);
+      ctx.fillText(line, 28, y + 33 + i * 15.5);
     });
-    y += h + 10;
+    y += h + 8;
   }
 
   drawButton(ctx, LAYOUT.backBtn, tr('НАЗАД В МЕНЮ', 'BACK TO MENU'), '#243033', '#d4e0db', 15);
@@ -2310,25 +2517,32 @@ function drawSliderControl(
   ctx.font = 'bold 12px monospace';
   ctx.fillText(`${Math.round(value * 100)}%`, r.x + r.w, r.y - 10);
 
-  const trackY = r.y + r.h / 2 - 6;
+  const trackY = r.y + r.h / 2 - 7;
   ctx.fillStyle = '#141a1c';
-  roundRect(ctx, r.x, trackY, r.w, 12, 6);
+  roundRect(ctx, r.x, trackY, r.w, 14, 7);
   ctx.fill();
-  drawBevelBox(ctx, r.x, trackY, r.w, 12, 6, true);
+  drawBevelBox(ctx, r.x, trackY, r.w, 14, 7, true);
 
   const fillW = Math.max(8, r.w * value);
   ctx.fillStyle = fillColor;
-  roundRect(ctx, r.x, trackY, fillW, 12, 6);
+  roundRect(ctx, r.x, trackY, fillW, 14, 7);
   ctx.fill();
+
+  // Subtle − / + markers on enlarged tap zone edges
+  ctx.fillStyle = '#8b9992';
+  ctx.font = 'bold 14px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('−', r.x - 14, r.y + r.h / 2 + 5);
+  ctx.fillText('+', r.x + r.w + 14, r.y + r.h / 2 + 5);
 
   const knobX = r.x + r.w * value;
   const knobY = r.y + r.h / 2;
   ctx.beginPath();
-  ctx.arc(knobX, knobY, 13, 0, Math.PI * 2);
-  ctx.fillStyle = '#e8e2ce';
+  ctx.arc(knobX, knobY, 15, 0, Math.PI * 2);
+  ctx.fillStyle = '#f0ead6';
   ctx.fill();
   ctx.strokeStyle = '#1b2224';
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 2.4;
   ctx.stroke();
 
   ctx.restore();

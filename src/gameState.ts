@@ -122,6 +122,9 @@ export function createEmptyEvents(): GameEvents {
     eventSuccess: false,
     eventFail: false,
     doorKnock: false,
+    doorKnockPan: 0,
+    phantomSilence: false,
+    jumperBlowout: false,
     gameOver: false,
     victory: false
   };
@@ -149,9 +152,9 @@ export function createInitialState(
   const mods = carry ? { ...carry.endlessMods } : createDefaultModifiers();
 
   const fuses: FuseSocket[] = [
-    { id: 0, label: fuseLabel(0), status: 'ok', stress: 0, heat: 0, smokeTimer: 0 },
-    { id: 1, label: fuseLabel(1), status: 'ok', stress: 0, heat: 0, smokeTimer: 0 },
-    { id: 2, label: fuseLabel(2), status: 'ok', stress: 0, heat: 0, smokeTimer: 0 }
+    { id: 0, label: fuseLabel(0), status: 'ok', stress: 0, heat: 0, smokeTimer: 0, lockTimer: 0 },
+    { id: 1, label: fuseLabel(1), status: 'ok', stress: 0, heat: 0, smokeTimer: 0, lockTimer: 0 },
+    { id: 2, label: fuseLabel(2), status: 'ok', stress: 0, heat: 0, smokeTimer: 0, lockTimer: 0 }
   ];
 
   const consumers: ConsumerLine[] = cfg.consumers.map((p) => ({
@@ -219,8 +222,14 @@ export function createInitialState(
     silenceTimer: 0,
     silenceDuration: cfg.silenceWindow + mods.silenceWindowBonus,
     silenceCooldown: shouldRunTutorial ? 999 : 22,
+    phantomSilenceTimer: 0,
+    phantomCooldown: 28,
     sabotageTimer: 10,
     reflectionAlpha: 0,
+
+    waterLevel: 0,
+    fogLevel: 0,
+    surgeWarningTimer: 0,
 
     corridorLight: 0.72,
     blackoutTimer: 0,
@@ -345,6 +354,17 @@ export function insertSpareFuse(state: GameState, fuseIndex: number): boolean {
   if (state.mode !== 'playing') return false;
   const f = state.fuses[fuseIndex];
   if (!f || f.status !== 'empty') return false;
+  if (f.lockTimer > 0) {
+    setStatus(
+      state,
+      tr(
+        `${fuseLabel(f.id)}: КЗ ПОСЛЕ ПРОБОЯ (${Math.ceil(f.lockTimer)}с)`,
+        `${fuseLabel(f.id)}: THERMAL LOCKOUT (${Math.ceil(f.lockTimer)}s)`
+      ),
+      1.8
+    );
+    return false;
+  }
   if (state.spareFuses <= 0) {
     setStatus(
       state,
@@ -379,6 +399,17 @@ export function installJumper(state: GameState, fuseIndex: number): boolean {
   if (state.mode !== 'playing') return false;
   const f = state.fuses[fuseIndex];
   if (!f || f.status !== 'empty') return false;
+  if (f.lockTimer > 0) {
+    setStatus(
+      state,
+      tr(
+        `${fuseLabel(f.id)}: КЗ ПОСЛЕ ПРОБОЯ (${Math.ceil(f.lockTimer)}с)`,
+        `${fuseLabel(f.id)}: THERMAL LOCKOUT (${Math.ceil(f.lockTimer)}s)`
+      ),
+      1.8
+    );
+    return false;
+  }
   f.status = 'jumper';
   f.stress = 0;
   f.heat = 0.06;
@@ -473,11 +504,26 @@ export function triggerGroundDischarge(state: GameState, arcX: number, arcY: num
   } else {
     state.anomaly = Math.max(6, state.anomaly - 34);
     state.surgeIntensity = Math.max(0, state.surgeIntensity - 0.5);
-    setStatus(
-      state,
-      tr('СБРОС НА ЗЕМЛЮ · ТЕМНОТА 5с (КАЧАЙ ФОНАРЬ!)', 'GROUND DROP · 5s BLACKOUT (PUMP FLASHLIGHT!)'),
-      3.0
-    );
+    const inTut = state.tutorialStep !== 'none' && state.tutorialStep !== 'done';
+    const poweredNow = state.consumers.filter((c) => !c.disabled && c.powered).length;
+    if (!inTut && poweredNow >= 2) {
+      for (const f of state.fuses) {
+        if (f.status === 'ok') {
+          f.stress = Math.min(0.95, f.stress + 0.12);
+        }
+      }
+      setStatus(
+        state,
+        tr('СБРОС ПОД НАГРУЗКОЙ · УДАР ПО ПРОБКАМ · ТЕМНОТА 5с', 'LOADED GROUND DROP · FUSE KICKBACK · 5s DARK'),
+        3.0
+      );
+    } else {
+      setStatus(
+        state,
+        tr('СБРОС НА ЗЕМЛЮ · ТЕМНОТА 5с (КАЧАЙ ФОНАРЬ!)', 'GROUND DROP · 5s BLACKOUT (PUMP FLASHLIGHT!)'),
+        3.0
+      );
+    }
   }
   return true;
 }
@@ -614,6 +660,12 @@ function spawnRandomEvent(state: GameState, shiftProgress: number): void {
   }
 
   state.events.priorityPing = true;
+  // SERVER / COMMS online grants +2.5s extra reaction window on non-positive events
+  const serverOnline = state.consumers.some((c) => !c.disabled && c.id === 'server' && c.powered);
+  if (serverOnline && ev.kind !== 'calm_window' && ev.kind !== 'lamp_fail') {
+    ev.duration += 2.5;
+    ev.timeLeft += 2.5;
+  }
   state.activeEvent = ev;
   setStatus(state, `${ev.title} · ${ev.hint}`, 3.5);
 }
@@ -626,7 +678,10 @@ function stepActiveEvent(
   const ev = state.activeEvent;
   if (!ev) return;
 
-  ev.timeLeft -= dt;
+  const airlockSealed = state.consumers.some(
+    (c) => !c.disabled && c.id === 'airlock' && c.powered
+  );
+  ev.timeLeft -= ev.kind === 'lurker' && airlockSealed ? dt * 0.7 : dt;
 
   if (ev.kind === 'lurker') {
     if (state.dynamoCharge >= 0.6) {
@@ -953,17 +1008,48 @@ export function stepGame(
   if (state.silenceCooldown > 0) {
     state.silenceCooldown = Math.max(0, state.silenceCooldown - dt);
   }
+  if (state.phantomSilenceTimer > 0) {
+    state.phantomSilenceTimer = Math.max(0, state.phantomSilenceTimer - dt);
+  }
+  if (state.phantomCooldown > 0) {
+    state.phantomCooldown = Math.max(0, state.phantomCooldown - dt);
+  }
+  if (state.surgeWarningTimer > 0) {
+    state.surgeWarningTimer = Math.max(0, state.surgeWarningTimer - dt);
+  }
+  for (const f of state.fuses) {
+    if (f.lockTimer > 0) {
+      f.lockTimer = Math.max(0, f.lockTimer - dt);
+    }
+  }
 
   state.dynamoCharge = Math.max(0, state.dynamoCharge - dt * 0.105 * mods.dynamoDrainMult);
 
   // Borehole frequency drift & voltage surges
   state.driftChangeTimer -= dt;
   if (state.driftChangeTimer <= 0) {
-    const maxDrift = cfg.driftMax * (0.65 + shiftProgress * 0.35);
+    const maxDrift = cfg.driftMax * mods.driftMult * (0.65 + shiftProgress * 0.35);
     state.boreholeDriftTarget = (Math.random() * 2 - 1) * maxDrift;
     state.driftChangeTimer = 6.0 + Math.random() * 5.5;
   }
   state.boreholeDrift += (state.boreholeDriftTarget - state.boreholeDrift) * Math.min(1, dt * 0.55);
+
+  const serverOnline = state.consumers.some((c) => !c.disabled && c.id === 'server' && c.powered);
+  if (
+    !inActiveTutorial &&
+    serverOnline &&
+    state.surgeWarningTimer <= 0 &&
+    state.nextWaveTime - state.elapsed <= 3.0 &&
+    state.nextWaveTime - state.elapsed > 0.5
+  ) {
+    state.surgeWarningTimer = 3.2;
+    state.events.priorityPing = true;
+    setStatus(
+      state,
+      tr('СЕРВЕР: ЗАФИКСИРОВАН СКАЧОК В СКВАЖИНЕ (3с)!', 'SERVER: INCOMING BOREHOLE SURGE (3s)!'),
+      2.6
+    );
+  }
 
   if (!inActiveTutorial && state.elapsed >= state.nextWaveTime) {
     state.waveCount += 1;
@@ -1013,7 +1099,9 @@ export function stepGame(
     ? 1.35 + mods.syncQuotaBonus
     : state.inSync50Hz
       ? 1.15 + mods.syncQuotaBonus
-      : 1.0;
+      : mods.offSyncQuotaMult;
+  const anyHotJumper = state.fuses.some((f) => f.status === 'jumper' && f.heat > 0.4);
+  const thermocoupleMult = mods.thermocouple && anyHotJumper ? 1.25 : 1.0;
 
   for (const c of state.consumers) {
     if (c.disabled) {
@@ -1029,16 +1117,44 @@ export function stepGame(
       totalLoad += c.loadAmps;
       activeCount += 1;
       const priorityMult = c.priorityTimer > 0 ? 1.35 : 1.0;
-      const jumperBoost = fuse.status === 'jumper' && fuse.heat > 0.35 ? 1.25 : 1.0;
+      const jumperBoost = fuse.status === 'jumper' && fuse.heat > 0.3 ? 1.4 : 1.0;
       c.quotaDone = Math.min(
         c.quotaTarget,
-        c.quotaDone + dt * syncQuotaMult * priorityMult * jumperBoost
+        c.quotaDone + dt * syncQuotaMult * priorityMult * jumperBoost * thermocoupleMult
       );
     }
     if (c.priorityTimer > 0) {
       c.priorityTimer = Math.max(0, c.priorityTimer - dt);
     }
   }
+
+  // Stage 2 Physical Circuit Roles:
+  // 1) PUMP drains groundwater (high waterLevel > 0.45 dampens fuses); COOLING cools hot jumpers!
+  const pumpLine = state.consumers.find((c) => !c.disabled && c.id === 'pump');
+  if (pumpLine && !inActiveTutorial) {
+    if (pumpLine.powered) {
+      state.waterLevel = Math.max(0, state.waterLevel - dt * 0.085);
+    } else {
+      state.waterLevel = Math.min(1, state.waterLevel + dt * 0.017);
+    }
+  }
+  const coolingOnline = Boolean(pumpLine && pumpLine.powered && pumpLine.label === 'ОХЛАЖД.');
+  const dampStressMult = state.waterLevel > 0.45 ? 1.25 : 1.0;
+
+  // 2) VENT clears condensation fog from the 3 gauge dials (Night 2+ / Endless)
+  const ventLine = state.consumers.find((c) => !c.disabled && c.id === 'vent');
+  if (ventLine && !inActiveTutorial) {
+    if (ventLine.powered) {
+      state.fogLevel = Math.max(0, state.fogLevel - dt * 0.11);
+    } else {
+      state.fogLevel = Math.min(1, state.fogLevel + dt * 0.02);
+    }
+  } else {
+    state.fogLevel = 0;
+  }
+
+  // 3) AIRLOCK electromagnetic seal halves sabotage frequency
+  const airlockSealed = state.consumers.some((c) => !c.disabled && c.id === 'airlock' && c.powered);
 
   // Random events (paused during silenceActive so player isn't double-punished)
   if (!state.activeEvent && !state.silenceActive) {
@@ -1081,6 +1197,7 @@ export function stepGame(
           (overVoltageFactor * 0.2 + freqStressFactor * 0.15 + phaseOverload + gridOverloadBonus) *
           cfg.fuseStressMult *
           mods.fuseStressMult *
+          dampStressMult *
           (0.65 + load * 0.45);
 
         if (rawRate > 0.015) {
@@ -1089,10 +1206,32 @@ export function stepGame(
             spawnSparks(state, pos.x, pos.y, 1, '#ff9d47');
           }
         } else {
-          f.stress = Math.max(0, f.stress - dt * (ideal50Hz ? 0.14 : state.inSync50Hz ? 0.075 : 0.04));
+          const shuntCool = mods.latrShunt && state.inSync50Hz ? 2.0 : 1.0;
+          f.stress = Math.max(
+            0,
+            f.stress - dt * shuntCool * (ideal50Hz ? 0.14 : state.inSync50Hz ? 0.075 : 0.04)
+          );
         }
       } else {
-        f.stress = Math.max(0, f.stress - dt * (isCalmWindow ? 0.22 : 0.14));
+        const shuntCool = mods.latrShunt && state.inSync50Hz ? 1.6 : 1.0;
+        f.stress = Math.max(0, f.stress - dt * shuntCool * (isCalmWindow ? 0.22 : 0.14));
+      }
+
+      // Roguelite module: AP-50 Auto-Breaker trips heaviest switch on phase at 92% stress
+      if (mods.autoBreaker && f.stress >= 0.92) {
+        const onPhase = state.consumers
+          .filter((c) => !c.disabled && c.phaseIndex === i && c.switchOn)
+          .sort((a, b) => b.loadAmps - a.loadAmps);
+        if (onPhase.length > 0) {
+          onPhase[0].switchOn = false;
+          f.stress = 0.62;
+          state.events.sabotageFlip = true;
+          setStatus(
+            state,
+            tr(`АП-50: ОТСЕК «${consumerLabel(onPhase[0].id, onPhase[0].label)}» НА ${fuseLabel(i)}`, `AP-50: TRIPPED "${consumerLabel(onPhase[0].id, onPhase[0].label)}" ON ${fuseLabel(i)}`),
+            2.4
+          );
+        }
       }
 
       if (f.stress >= 1) {
@@ -1103,11 +1242,21 @@ export function stepGame(
         state.screenShake = Math.max(state.screenShake, 0.48);
         spawnSparks(state, pos.x, pos.y, 18, '#ffae42');
         const fl = fuseLabel(i);
-        setStatus(
-          state,
-          tr(`ВЫБИЛО ПРОБКУ ${fl}! ВЫДЕРНИ И ЗАМЕНИ`, `FUSE ${fl} BLEW! PULL & REPLACE`),
-          3.4
-        );
+        if (mods.sacrificialFuse) {
+          state.anomaly = Math.max(6, state.anomaly - 22);
+          state.dynamoCharge = Math.min(1, state.dynamoCharge + 0.25);
+          setStatus(
+            state,
+            tr(`ЖЕРТВЕННАЯ ${fl}: -22% ШУМ И +25% ФОНАРЬ!`, `SACRIFICIAL ${fl}: -22% NOISE & +25% LIGHT!`),
+            3.4
+          );
+        } else {
+          setStatus(
+            state,
+            tr(`ВЫБИЛО ПРОБКУ ${fl}! ВЫДЕРНИ И ЗАМЕНИ`, `FUSE ${fl} BLEW! PULL & REPLACE`),
+            3.4
+          );
+        }
       }
     } else if (f.status === 'blown') {
       f.smokeTimer -= dt;
@@ -1117,10 +1266,12 @@ export function stepGame(
       }
     } else if (f.status === 'jumper') {
       if (load > 0) {
+        const coolingMult = coolingOnline ? 0.65 : 1.0;
         const heatRate =
           (0.062 * load + overVoltageFactor * 0.08 + freqStressFactor * 0.055) *
           (0.85 + cfg.fuseStressMult * 0.15) *
-          mods.jumperHeatMult;
+          mods.jumperHeatMult *
+          coolingMult;
         f.heat = Math.min(1, f.heat + heatRate * dt);
         if (f.heat > 0.52) {
           f.smokeTimer -= dt;
@@ -1130,34 +1281,77 @@ export function stepGame(
           }
         }
         if (f.heat >= 1) {
+          // Stage 2: Thermal Blowout instead of instant Game Over!
+          f.status = 'empty';
+          f.heat = 0;
+          f.stress = 0;
+          f.lockTimer = 10.0;
+          for (const c of state.consumers) {
+            if (c.phaseIndex === i) c.switchOn = false;
+          }
+          state.integrity -= 1;
+          state.glassCracks = Math.min(2, 3 - state.integrity);
+          state.screenShake = 0.95;
+          state.arcFlashAlpha = 0.65;
+          state.events.jumperBlowout = true;
           spawnSparks(state, pos.x, pos.y, 35, '#ff4d2e');
-          triggerGameOver(
-            state,
-            tr('ВОЗГОРАНИЕ ЩИТКА', 'CABINET FIRE'),
-            tr(
-              `Медный жучок на ${fuseLabel(i)} раскалился докрасна и поджег изоляцию. Щитовая выгорела.`,
-              `The copper jumper on ${fuseLabel(i)} glowed red-hot and ignited the wiring. The panel burned out.`
-            )
-          );
-          return;
+          if (state.integrity <= 0) {
+            triggerGameOver(
+              state,
+              tr('ВОЗГОРАНИЕ ЩИТКА', 'CABINET FIRE'),
+              tr(
+                `Медный жучок на ${fuseLabel(i)} прожег изоляцию и добил щитовую.`,
+                `The copper jumper on ${fuseLabel(i)} melted through and destroyed the cabinet.`
+              )
+            );
+            return;
+          } else {
+            setStatus(
+              state,
+              tr(`ПРОБОЙ ЖУЧКА ${fuseLabel(i)}! -1 ЗАЩИТА · КЗ 10с`, `JUMPER BLOWOUT ${fuseLabel(i)}! -1 SHIELD · LOCK 10s`),
+              3.8
+            );
+          }
         }
       } else {
-        f.heat = Math.max(0, f.heat - dt * 0.13);
+        f.heat = Math.max(0, f.heat - dt * (coolingOnline ? 0.22 : 0.13));
       }
     }
   }
 
   // Horror audio/ticker flavor when anomaly is high
-  if (state.anomaly >= 68 && !state.silenceActive) {
-    if (state.whisperTimer <= 0 && Math.random() < dt * 0.08) {
+  if (state.anomaly >= 66 && !state.silenceActive) {
+    if (state.whisperTimer <= 0 && Math.random() < dt * 0.085) {
       const list = getLanguage() === 'en' ? WHISPERS_EN : WHISPERS_RU;
       state.whisperText = list[Math.floor(Math.random() * list.length)];
       state.whisperTimer = 1.6;
     }
     if (state.knockCooldown <= 0 && Math.random() < dt * 0.12) {
       state.events.doorKnock = true;
-      state.knockCooldown = 26 + Math.random() * 16;
+      state.events.doorKnockPan = Math.random() > 0.5 ? 0.85 : -0.85;
+      state.knockCooldown = 24 + Math.random() * 15;
     }
+  }
+
+  // Stage 2 Diegetic Horror: Phantom Silence (brief 0.65s false hum cut on Night 3+ / Endless 2+)
+  const phantomAllowed =
+    !inActiveTutorial &&
+    ((state.runMode === 'campaign' && state.night >= 3) ||
+      (state.runMode === 'endless' && state.night >= 2));
+  if (
+    phantomAllowed &&
+    !state.silenceActive &&
+    state.phantomSilenceTimer <= 0 &&
+    state.phantomCooldown <= 0 &&
+    state.anomaly >= 54 &&
+    state.anomaly < 83 &&
+    Math.random() < dt * 0.08
+  ) {
+    state.phantomSilenceTimer = 0.65;
+    state.phantomCooldown = 28 + Math.random() * 18;
+    state.events.phantomSilence = true;
+    state.events.doorKnock = true;
+    state.events.doorKnockPan = Math.random() > 0.5 ? 0.85 : -0.85;
   }
 
   // Anomaly AI
@@ -1165,12 +1359,13 @@ export function stepGame(
     const beamBright = state.dynamoCharge >= 0.55;
     const beamOverdrive = state.dynamoCharge >= 0.78;
     const lightDeterrent = beamBright ? 0.85 : 1.0;
-    const loadAttraction = totalLoad * (0.95 + shiftProgress * 0.5) * cfg.anomalyRateMult;
+    const loadAttraction = totalLoad * (0.95 + shiftProgress * 0.5) * cfg.anomalyRateMult * mods.anomalyRateMult;
     const freqAttraction = freqError > 1.3 ? (freqError - 1.3) * 1.05 : 0;
-    const baseCreep = (0.34 + shiftProgress * 0.45) * cfg.anomalyRateMult;
+    const baseCreep = (0.34 + shiftProgress * 0.45) * cfg.anomalyRateMult * mods.anomalyRateMult;
     const commBeacon = state.consumers.some((c) => !c.disabled && c.powered && c.label === 'СВЯЗЬ')
       ? 0.72
       : 0;
+    const shuntDrain = mods.latrShunt && state.inSync50Hz ? 1.1 : 0;
 
     if (activeCount === 0) {
       state.anomaly = Math.max(4, state.anomaly - dt * (beamBright ? 3.2 : 2.2));
@@ -1180,7 +1375,7 @@ export function stepGame(
         Math.min(
           100,
           state.anomaly +
-            (baseCreep + loadAttraction + freqAttraction + commBeacon) * lightDeterrent * dt
+            ((baseCreep + loadAttraction + freqAttraction + commBeacon) * lightDeterrent - shuntDrain) * dt
         )
       );
     }
@@ -1191,15 +1386,18 @@ export function stepGame(
         Math.max(1.4, cfg.silenceWindow - shiftProgress * 0.22) + mods.silenceWindowBonus;
       state.silenceTimer = state.silenceDuration;
       state.events.silenceStart = true;
-      setStatus(
-        state,
-        tr('ТИШИНА... ОБЕСТОЧЬ ЩИТ ИЛИ ЖМИ «СБРОС НА ЗЕМЛЮ»!', 'SILENCE... CUT POWER OR HIT "GROUND DROP"!'),
-        2.4
-      );
+      // Diegetic horror: explicit text hint ONLY on Night 1 Campaign! Night 2+ & Endless rely on audio + dark atmosphere!
+      if (state.runMode === 'campaign' && state.night === 1) {
+        setStatus(
+          state,
+          tr('ТИШИНА... ОБЕСТОЧЬ ЩИТ ИЛИ ЖМИ «СБРОС НА ЗЕМЛЮ»!', 'SILENCE... CUT POWER OR HIT "GROUND DROP"!'),
+          2.4
+        );
+      }
     }
 
     if (cfg.sabotageEnabled && state.anomaly >= 62 && !beamOverdrive) {
-      state.sabotageTimer -= dt;
+      state.sabotageTimer -= airlockSealed ? dt * 0.5 : dt;
       if (state.sabotageTimer <= 0) {
         state.sabotageTimer = 5.5 + Math.random() * 4.5;
         const onConsumers = state.consumers.filter((c) => !c.disabled && c.switchOn);

@@ -42,7 +42,12 @@ export type UpgradeId =
   | 'thick_copper'
   | 'silence_buffer'
   | 'grid_stabilizer'
-  | 'hull_repair';
+  | 'hull_repair'
+  | 'auto_breaker'
+  | 'thermocouple'
+  | 'stealth_coil'
+  | 'sacrificial_fuse'
+  | 'latr_shunt';
 
 export interface EndlessModifiers {
   fuseStressMult: number;
@@ -53,6 +58,14 @@ export interface EndlessModifiers {
   silenceWindowBonus: number;
   syncQuotaBonus: number;
   maxSpareFuses: number;
+  // Stage 2 synergy flags & trade-offs
+  autoBreaker: boolean;
+  thermocouple: boolean;
+  sacrificialFuse: boolean;
+  latrShunt: boolean;
+  anomalyRateMult: number;
+  driftMult: number;
+  offSyncQuotaMult: number;
 }
 
 export interface ActiveRandomEvent {
@@ -73,6 +86,7 @@ export interface FuseSocket {
   stress: number;
   heat: number;
   smokeTimer: number;
+  lockTimer: number; // Thermal lockout after jumper blowout (seconds)
 }
 
 export interface ConsumerLine {
@@ -138,6 +152,9 @@ export interface GameEvents {
   eventSuccess: boolean;
   eventFail: boolean;
   doorKnock: boolean;
+  doorKnockPan: number; // -1 left .. +1 right
+  phantomSilence: boolean;
+  jumperBlowout: boolean;
   gameOver: boolean;
   victory: boolean;
 }
@@ -191,8 +208,15 @@ export interface GameState {
   silenceTimer: number;
   silenceDuration: number;
   silenceCooldown: number;
+  phantomSilenceTimer: number; // Brief 0.65s false hum cut on Night 3+
+  phantomCooldown: number;
   sabotageTimer: number;
   reflectionAlpha: number;
+
+  // Stage 2 Physical Circuit Hazards
+  waterLevel: number; // 0..1 rises when PUMP is off; dampens fuses above 0.45
+  fogLevel: number; // 0..1 condensation on gauge glass when VENT is off
+  surgeWarningTimer: number; // >0 when SERVER/COMMS detects incoming voltage surge
 
   // Corridor & Lighting
   corridorLight: number;
